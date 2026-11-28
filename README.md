@@ -1,33 +1,36 @@
 # E-PIX PRO
 
-Windows passport and ID photo studio using bundled offline AI processing.
+Windows passport and ID photo studio with local portrait processing and optional online HD enhancement.
 
 ## HD photo enhancement
 
-The dashboard's separate **HD** toggle runs offline Real-ESRGAN x4plus super-resolution through the already-used ONNX Runtime dependency. The ONNX model is downloaded at build time, checked against a pinned SHA-256 digest, and bundled with both Windows distributions. After installation, HD processing works offline and does not require an API key.
+The dashboard's separate **HD** toggle uses **Topaz Labs Gigapixel Precision (Standard V2)** through the fal.ai hosted inference API. This is a cloud-only feature; no offline HD model or ONNX HD engine is bundled.
 
-- **HD ON** is shown in green on the dashboard button and as **HD ON • AI READY** beside the photo preview. During preview inference the status changes to **HD ON • ENHANCING…**; failures are clearly labelled **HD ON • AI ERROR**.
-- **HD OFF** is shown in grey and uses the standard processing path.
-- The AI model outputs 4× pixel dimensions. Output DPI metadata is multiplied by four so the physical passport print dimensions remain 35 × 45 mm.
-- Preview AI inference is cached per selected photo, so brightness/contrast adjustments reuse the enhanced preview rather than rerunning the AI model for every slider movement.
-- Batch processing applies the same AI model to each full-resolution passport crop. The model runs locally on the CPU; processing can take longer on large batches.
-- Super-resolution estimates plausible fine detail. It cannot guarantee recovery of information absent from a very small, blurred, or compressed original. Inspect every result, especially facial details, before official use.
+- **HD ON** is green and shows **HD ON • ONLINE READY** after an API key is configured.
+- Preview enhancement runs in a background thread, so the dashboard remains responsive. Preview results are cached for the selected photo while brightness/contrast adjustments are changed.
+- Batch processing uses the same cloud model on each final passport crop.
+- The provider performs 2× precision upscaling. Output DPI metadata is doubled to retain the 35 × 45 mm print size.
+- Face enhancement is explicitly disabled. The selected Topaz precision model is non-generative and is intended to stay faithful to the source; it cannot guarantee that every facial pixel remains identical. Review every result before official use.
+- HD requires an internet connection and the user's own fal.ai API key. The key is stored in Windows Credential Manager and is never written into the repository or packaged executable. A `FAL_KEY` environment variable can also be used.
+- When HD is enabled, the photo is uploaded to fal.ai hosted storage and processed by the Topaz service. Do not upload a photo unless you have permission to send it to these services. Check the providers' current privacy terms and pricing before use.
+- Online HD is billed by the provider. The current Topaz Precision endpoint pricing is $0.08 per started 24 MP of output; a preview and the final batch output are separate requests and may each incur a charge.
 
-The model weights are Real-ESRGAN x4plus, derived from the upstream BSD-3-Clause Real-ESRGAN project. See `THIRD_PARTY_NOTICES.md` for attribution and licence information.
+If the online service is unavailable or a request fails, the app reports the error and does not silently label an unenhanced file as HD. Original input photos are not overwritten.
 
 ## Processing mode
 
-E-PIX PRO runs its portrait workflow locally using the bundled ONNX background-segmentation model and MediaPipe face/pose landmarks.
+E-PIX PRO's portrait alignment and background-segmentation workflow runs locally using the bundled ONNX segmentation model and MediaPipe face/pose landmarks. The optional HD feature is the only image-processing step that sends a photo to an external cloud service.
 
-- No OpenAI API key or other API key is requested.
-- No external image API is called.
-- No subscription or internet connection is required for photo processing.
+- Standard photo processing does not require an internet connection or a cloud API key.
+- Online HD requires internet access and a fal.ai API key.
+- Only photos processed while HD is enabled are uploaded to fal.ai hosted storage and the Topaz Labs inference service.
+- The fal.ai key is stored using Windows Credential Manager when available; it is not hard-coded or committed to this repository.
 - Original input files are not overwritten.
-- The workflow performs geometric alignment, confidence-thresholded background removal, white-background compositing and 35 × 45 mm output framing. The foreground mask suppresses low-confidence grey cast-shadow pixels around the subject boundary (including common ear/neck halo areas) while retaining a soft edge for hair. Natural facial and under-chin lighting is not erased.
+- The local workflow performs geometric alignment, confidence-thresholded background removal, white-background compositing and 35 × 45 mm output framing. The foreground mask suppresses low-confidence grey cast-shadow pixels around the subject boundary (including common ear/neck halo areas) while retaining a soft edge for hair. Natural facial and under-chin lighting is not erased.
 
 ### Face preservation limitation
 
-The offline workflow does not generatively redraw the face or request an API key. The application contains no cloud image-edit call. The alignment stage uses the eye line to correct head roll first, then independently measures the two shoulder landmarks and applies repeated, smooth lower-body corrections below the jaw. The face is not locally warped by the shoulder correction. The whole-image roll rotation and final print resize do resample facial pixels, so byte-for-byte pixel identity is not guaranteed; facial identity and features are not intentionally synthesized or replaced. Review every output before official use.
+The local alignment stage uses the eye line to correct head roll first, then independently measures the two shoulder landmarks and applies smooth lower-body corrections below the jaw. The face is not locally warped by the shoulder correction. The whole-image roll rotation and final print resize do resample facial pixels, so byte-for-byte pixel identity is not guaranteed. When online HD is enabled, Topaz Precision is used with face enhancement disabled; this reduces intentional facial reconstruction but cannot guarantee pixel-identical facial details. Review every output before official use.
 
 The offline background-removal model segments the existing subject. It does not generate missing shoulders or invent new clothing. Shoulder leveling is selective: portraits with a detected shoulder-line deviation below 2 degrees are left unchanged, while clearly uneven shoulders are corrected using a smooth lower-body warp that does not locally reshape the face. The supplied shoulder reference is treated as a geometric guide for balanced, front-facing shoulder placement; it is not pasted into the output, so the original input shirt colour, fabric and texture remain the source. When shoulder landmarks are missing or unreliable, the app flags the photo for manual review instead of changing an already-good shoulder. Framing now includes more of the upper shoulders and chest, and uncertain or residual shoulder alignment is flagged for manual review. This version does not contain a generative body/clothing inpainting model: it cannot reliably invent genuinely missing shoulders, chest, or shirt fabric. If a source photo is genuinely side-facing (yaw), has an occluded shoulder, or lacks enough body pixels, the workflow cannot create a reliable frontal face or realistic missing clothing. Such cases must be reviewed or retaken rather than silently fabricated.
 
@@ -39,7 +42,7 @@ Install dependencies from `requirements.txt`. Package `app.py` and the `models/u
 
 The GitHub Actions portable workflow performs these checks before publishing an artifact:
 
-- Confirms that the application executable and bundled ONNX model exist.
+- Confirms that the application executable and bundled background-segmentation ONNX model exist.
 - Creates the portable ZIP and extracts it again to verify that the expected files are present.
 - Runs Microsoft Defender signature updates and custom scans against the build folder and ZIP. Publication stops if Defender reports a new detection or the scan tools are unavailable.
 - Publishes a SHA-256 checksum file and a build manifest containing the source commit, executable hash, ZIP hash, Authenticode status and scan result.
@@ -73,7 +76,7 @@ A successful attestation confirms the recorded GitHub Actions build provenance f
 
 ## Windows installer distribution
 
-The `.github/workflows/build-windows.yml` workflow creates an x64 Inno Setup installer. It installs E-PIX PRO under Program Files, creates a Start Menu shortcut, offers an optional desktop shortcut, and registers a normal uninstaller. The installer bundles the offline ONNX model with the application.
+The `.github/workflows/build-windows.yml` workflow creates an x64 Inno Setup installer. It installs E-PIX PRO under Program Files, creates a Start Menu shortcut, offers an optional desktop shortcut, and registers a normal uninstaller. The installer bundles the local background-segmentation ONNX model and the online HD client; it does not bundle any HD model weights.
 
 Before publishing, the workflow validates the executable and model, compiles the installer, checks that the installer output exists and is a plausible size, scans the application folder and installer with Microsoft Defender, and publishes a SHA-256 checksum plus a build manifest. The GitHub Actions artifact is named `E-PIX-PRO-Windows-Installer` and contains `E-PIX-PRO-Setup.exe`, `SHA256SUMS.txt`, and `BUILD-MANIFEST.json`.
 
