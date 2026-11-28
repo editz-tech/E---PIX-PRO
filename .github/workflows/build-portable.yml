@@ -70,7 +70,8 @@ jobs:
           if ($model.Length -lt 50000000) {
             throw "U2Net model is unexpectedly small ($($model.Length) bytes)."
           }
-          Write-Host "Source model verified: $($model.Length) bytes"
+          Write-Host "Source U2Net model verified: $($model.Length) bytes"
+          Write-Host "Source Real-ESRGAN model verified: $((Get-Item $hdModel).Length) bytes"
 
       - name: Prepare mascot icon for Windows executable
         shell: pwsh
@@ -125,7 +126,8 @@ jobs:
             throw "The portable ZIP does not contain the expected EXE."
           }
           if (-not (Test-Path (Join-Path $verifyDir "E-PIX PRO\_internal\models\u2net.onnx"))) {
-            throw "The portable ZIP does not contain the offline AI model in PyInstaller's _internal folder."
+            throw "The portable ZIP does not contain the offline U2Net model in PyInstaller's _internal folder."
+          }
           }
 
       - name: Scan build folder and ZIP with Microsoft Defender

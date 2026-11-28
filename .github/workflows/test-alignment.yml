@@ -1,4 +1,4 @@
-name: Test portrait alignment
+name: Test portrait alignment and online HD integration
 
 on:
   push:
@@ -9,6 +9,7 @@ on:
       - "app.py"
       - "portrait_alignment.py"
       - "shadow_matte.py"
+      - "online_hd_upscale.py"
       - "tests/**"
       - ".github/workflows/test-alignment.yml"
   pull_request:
@@ -16,6 +17,7 @@ on:
     paths:
       - "app.py"
       - "portrait_alignment.py"
+      - "online_hd_upscale.py"
       - "tests/**"
       - ".github/workflows/test-alignment.yml"
 
@@ -31,9 +33,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install geometry test dependencies
-        run: python -m pip install numpy==1.26.4 Pillow==11.1.0 opencv-python-headless==4.10.0.84
-      - name: Compile application and alignment module
-        run: python -m py_compile app.py portrait_alignment.py
-      - name: Run portrait alignment regression tests
+      - name: Install test dependencies
+        run: python -m pip install numpy==1.26.4 Pillow==11.1.0 opencv-python-headless==4.10.0.84 onnxruntime==1.20.1 fal-client==0.12.0 keyring==25.6.0
+      - name: Compile application and online HD module
+        run: python -m py_compile app.py portrait_alignment.py online_hd_upscale.py
+      - name: Run regression tests
         run: python -m unittest discover -s tests -v

@@ -1,16 +1,17 @@
 from __future__ import annotations
-import os, sys, traceback, time, base64
+import os, sys, traceback, time, base64, json
 from io import BytesIO
 from pathlib import Path
 import cv2
 from portrait_alignment import straighten_portrait
 from shadow_matte import build_subject_alpha
+from online_hd_upscale import upscale_online
 import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageOps, ImageFilter, ImageChops, ImageEnhance
-from PySide6.QtCore import QObject, Signal, QThread, QTimer, Qt, QUrl, QSettings
+from PySide6.QtCore import QObject, Signal, QThread, QTimer, Qt, QUrl, QSettings, QPoint
 from PySide6.QtGui import QPixmap, QDesktopServices, QIcon
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel, QFileDialog, QLineEdit, QProgressBar, QCheckBox, QTextEdit, QGroupBox, QMessageBox, QFrame, QSizePolicy, QDialog, QSlider, QScrollArea)
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel, QFileDialog, QLineEdit, QProgressBar, QCheckBox, QTextEdit, QGroupBox, QMessageBox, QFrame, QSizePolicy, QDialog, QSlider, QScrollArea, QToolButton, QMenu, QInputDialog)
 
 APP_NAME = "E-PIX PRO"
 RATIO = 35 / 45
@@ -356,7 +357,9 @@ def apply_photo_adjustments(image, adjustments):
     return result
 
 
-def process_photo(source, destination, session, face_analyzer, adjustments=None):
+
+def process_photo(source, destination, session, face_analyzer, adjustments=None,
+                  hd_enabled=False, hd_api_key=None, progress_callback=None):
     with Image.open(source) as opened:
         original = ImageOps.exif_transpose(opened).convert("RGBA")
 
@@ -365,19 +368,25 @@ def process_photo(source, destination, session, face_analyzer, adjustments=None)
     # Skip optional per-photo lighting/tone normalization for a faster, neutral pipeline.
     # Use the post-straightening face position to centre the final portrait.
     result = passport_crop(cutout, face_box)
-    result = apply_photo_adjustments(result, adjustments or {})
-    result = result.filter(ImageFilter.UnsharpMask(radius=0.9, percent=105, threshold=3))
+    if hd_enabled:
+        result = upscale_online(result, hd_api_key, progress_callback=progress_callback)
+        # Online Topaz precision upscales 2x; matching DPI keeps 35 × 45 mm print size.
+        output_dpi = (DPI[0] * 2, DPI[1] * 2)
+        result = apply_photo_adjustments(result, adjustments or {})
+    else:
+        result = apply_photo_adjustments(result, adjustments or {})
+        result = result.filter(ImageFilter.UnsharpMask(radius=0.9, percent=105, threshold=3))
+        output_dpi = DPI
     destination.parent.mkdir(parents=True, exist_ok=True)
     suffix = destination.suffix.lower()
     if suffix in (".jpg", ".jpeg"):
-        result.save(destination, "JPEG", quality=96, dpi=DPI, optimize=False)
+        result.save(destination, "JPEG", quality=96, dpi=output_dpi, optimize=False)
     elif suffix == ".png":
-        # Lower compression spends less CPU; pixel data and output dimensions are unchanged.
-        result.save(destination, "PNG", dpi=DPI, optimize=False, compress_level=3)
+        result.save(destination, "PNG", dpi=output_dpi, optimize=False, compress_level=3)
     elif suffix in (".tif", ".tiff"):
-        result.save(destination, "TIFF", dpi=DPI, compression="tiff_lzw")
+        result.save(destination, "TIFF", dpi=output_dpi, compression="tiff_lzw")
     elif suffix == ".bmp":
-        result.save(destination, "BMP", dpi=DPI)
+        result.save(destination, "BMP", dpi=output_dpi)
     elif suffix == ".webp":
         result.save(destination, "WEBP", quality=96, method=4)
     else:
@@ -392,10 +401,12 @@ class Worker(QObject):
     progress = Signal(int, int, str)
     done = Signal(int, int)
     failed = Signal(str)
-    def __init__(self, files, output, adjustments=None):
+    def __init__(self, files, output, adjustments=None, hd_enabled=False, hd_api_key=None):
         super().__init__()
         self.files, self.output = files, output
         self.adjustments = dict(adjustments or {})
+        self.hd_enabled = bool(hd_enabled)
+        self.hd_api_key = hd_api_key
     def run(self):
         try:
             model_dir = resource_path("models")
@@ -403,80 +414,159 @@ class Worker(QObject):
             model = model_dir / "u2net.onnx"
             if not model.exists():
                 raise RuntimeError("Offline AI model missing. Reinstall the application.")
+            self.progress.emit(0, 100, "Loading offline portrait AI models…")
             session = U2NetSession(model)
             face_analyzer = FaceAnalyzer()
             ok = errors = 0
+            total_photos = max(1, len(self.files))
             for i, src in enumerate(self.files, 1):
                 try:
+                    base_percent = int(((i - 1) / total_photos) * 100)
+                    self.progress.emit(
+                        base_percent, 100,
+                        f"Preparing photo {i} of {len(self.files)}: {src.name}"
+                    )
                     target = output_path_for(src, self.output)
-                    framing = process_photo(src, target, session, face_analyzer, self.adjustments); ok += 1
-                    self.progress.emit(i, len(self.files), f"Saved ({framing}): {src.name} → {target.name}")
+
+                    def report_hd_progress(step_percent, message, photo_index=i, photo_name=src.name):
+                        percent = int(((photo_index - 1 + (step_percent / 100.0)) / total_photos) * 100)
+                        self.progress.emit(
+                            percent, 100,
+                            f"Online HD {photo_index}/{len(self.files)} • {message} • {photo_name}"
+                        )
+
+                    framing = process_photo(
+                        src, target, session, face_analyzer,
+                        self.adjustments, self.hd_enabled, self.hd_api_key,
+                        report_hd_progress if self.hd_enabled else None
+                    )
+                    ok += 1
+                    self.progress.emit(
+                        int((i / total_photos) * 100), 100,
+                        f"Saved ({framing}): {src.name} → {target.name}"
+                    )
                 except Exception as exc:
-                    errors += 1; self.progress.emit(i, len(self.files), f"FAILED: {src.name}: {exc}")
+                    errors += 1
+                    self.progress.emit(
+                        int((i / total_photos) * 100), 100,
+                        f"FAILED: {src.name}: {exc}"
+                    )
             self.done.emit(ok, errors)
-        except Exception: self.failed.emit(traceback.format_exc())
+        except Exception:
+            self.failed.emit(traceback.format_exc())
+
+
+class OnlineHDPreviewWorker(QObject):
+    progress = Signal(int, str)
+    done = Signal(object, str)
+    failed = Signal(str, str)
+
+    def __init__(self, image, api_key, source_path):
+        super().__init__()
+        self.image = image.copy()
+        self.api_key = api_key
+        self.source_path = str(source_path)
+
+    def run(self):
+        try:
+            enhanced = upscale_online(
+                self.image, self.api_key,
+                progress_callback=lambda percent, message: self.progress.emit(percent, message)
+            )
+            self.done.emit(enhanced, self.source_path)
+        except Exception as exc:
+            self.failed.emit(str(exc), self.source_path)
 
 
 class AdjustmentDialog(QDialog):
-    """Compact dark adjustment panel; values are shared by the entire batch."""
+    """Windows-style smooth photo controls with four persistent adjustment presets."""
+    adjustmentsChanged = Signal()
     CONTROL_SPECS = (
-        ("brightness", "☼", "Brightness"),
-        ("exposure", "◉", "Exposure"),
-        ("contrast", "◐", "Contrast"),
-        ("highlights", "◌", "Highlights"),
-        ("shadows", "◍", "Shadows"),
-        ("vignette", "●", "Vignette"),
-        ("saturation", "✎", "Saturation"),
-        ("warmth", "♨", "Warmth"),
+        ("brightness", "☼", "Brightness"), ("exposure", "◉", "Exposure"),
+        ("contrast", "◐", "Contrast"), ("highlights", "◌", "Highlights"),
+        ("shadows", "◍", "Shadows"), ("vignette", "●", "Vignette"),
+        ("saturation", "✎", "Saturation"), ("warmth", "♨", "Warmth"),
     )
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, settings=None):
         super().__init__(parent)
         self.setWindowTitle("Photo Adjustments")
         self.setModal(False)
         self.setMinimumSize(430, 700)
         self.resize(455, 780)
+        self.settings = settings
         self.controls = {}
+        self.value_labels = {}
+        self.preset_buttons = []
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 14, 18, 16)
         outer.setSpacing(10)
+
+        preset_title = QLabel("MY PRESETS")
+        preset_title.setObjectName("adjustSection")
+        outer.addWidget(preset_title)
+        preset_grid = QGridLayout()
+        preset_grid.setContentsMargins(0, 0, 0, 8)
+        preset_grid.setHorizontalSpacing(8)
+        preset_grid.setVerticalSpacing(8)
+        for slot in range(4):
+            preset = QToolButton()
+            preset.setText(f"Preset {slot + 1}")
+            preset.setObjectName("adjustPreset")
+            preset.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            preset.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+            preset.setMinimumHeight(42)
+            preset.setCursor(Qt.PointingHandCursor)
+            preset.setToolTip("Click to apply. Use the arrow to save or clear this preset.")
+            menu = QMenu(preset)
+            save_action = menu.addAction("Save current adjustments")
+            save_action.triggered.connect(lambda _checked=False, index=slot: self.save_preset(index))
+            clear_action = menu.addAction("Clear preset")
+            clear_action.triggered.connect(lambda _checked=False, index=slot: self.clear_preset(index))
+            preset.setMenu(menu)
+            preset.clicked.connect(lambda _checked=False, index=slot: self.apply_preset(index))
+            self.preset_buttons.append(preset)
+            preset_grid.addWidget(preset, slot // 2, slot % 2)
+        outer.addLayout(preset_grid)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         body = QWidget()
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(16)
-        title = QLabel("Light")
+        layout.setSpacing(13)
+        title = QLabel("ADJUSTMENTS")
         title.setObjectName("adjustSection")
         layout.addWidget(title)
         for key, glyph, caption in self.CONTROL_SPECS:
-            if key == "saturation":
-                color_title = QLabel("Color")
-                color_title.setObjectName("adjustSection")
-                color_title.setContentsMargins(0, 24, 0, 0)
-                layout.addWidget(color_title)
             row = QHBoxLayout()
             name = QLabel(f"{glyph}  {caption}")
             name.setObjectName("adjustName")
             value = QLabel("0")
             value.setObjectName("adjustValue")
             value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            value.setMinimumWidth(30)
+            value.setMinimumWidth(36)
             row.addWidget(name, 1)
             row.addWidget(value)
             layout.addLayout(row)
             slider = QSlider(Qt.Horizontal)
             slider.setRange(-100, 100)
             slider.setValue(0)
+            slider.setTracking(True)
+            slider.setSingleStep(1)
+            slider.setPageStep(5)
             slider.setObjectName("photoAdjustmentSlider")
             slider.valueChanged.connect(lambda v, label=value: label.setText(str(v)))
+            slider.valueChanged.connect(lambda _value: self.adjustmentsChanged.emit())
             self.controls[key] = slider
+            self.value_labels[key] = value
             layout.addWidget(slider)
-            layout.addSpacing(5)
+            layout.addSpacing(3)
         layout.addStretch(1)
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
+
         buttons = QHBoxLayout()
         reset = QPushButton("Reset")
         reset.clicked.connect(self.reset_values)
@@ -490,20 +580,26 @@ class AdjustmentDialog(QDialog):
         self.setStyleSheet("""
             QDialog { background:#242424; color:#f1f1f1; font-family:"Segoe UI"; }
             QLabel { color:#f1f1f1; font-size:11pt; }
-            QLabel#adjustSection { font-size:13pt; font-weight:750; padding:4px 0; }
-            QLabel#adjustName, QLabel#adjustValue { font-size:11pt; }
-            QSlider#photoAdjustmentSlider { min-height:25px; }
-            QSlider#photoAdjustmentSlider::groove:horizontal {
-                height:5px; background:#505050; border-radius:2px;
-            }
-            QSlider#photoAdjustmentSlider::sub-page:horizontal,
-            QSlider#photoAdjustmentSlider::add-page:horizontal {
-                background:#505050; border-radius:2px;
-            }
+            QLabel#adjustSection { font-size:11pt; font-weight:800; padding:5px 0; letter-spacing:0.6px; }
+            QLabel#adjustName, QLabel#adjustValue { font-size:10pt; }
+            QSlider#photoAdjustmentSlider { min-height:28px; }
+            QSlider#photoAdjustmentSlider::groove:horizontal { height:5px; background:#555555; border-radius:2px; }
+            QSlider#photoAdjustmentSlider::sub-page:horizontal { background:#42aee8; border-radius:2px; }
+            QSlider#photoAdjustmentSlider::add-page:horizontal { background:#555555; border-radius:2px; }
             QSlider#photoAdjustmentSlider::handle:horizontal {
-                background:#42c5ff; border:5px solid #414141;
-                width:18px; height:18px; margin:-8px 0; border-radius:13px;
+                background:#f5f5f5; border:2px solid #42aee8;
+                width:16px; height:16px; margin:-7px 0; border-radius:9px;
             }
+            QSlider#photoAdjustmentSlider::handle:horizontal:hover { background:#ffffff; border:3px solid #42c5ff; }
+            QToolButton#adjustPreset {
+                background:#343434; color:#f5f5f5; border:1px solid #666666;
+                border-radius:8px; padding:8px 10px; font-size:10pt; font-weight:700;
+            }
+            QToolButton#adjustPreset:hover { background:#414141; border-color:#42aee8; }
+            QToolButton#adjustPreset::menu-button { border-left:1px solid #666666; width:24px; }
+            QMenu { background:#303030; color:#f5f5f5; border:1px solid #666666; }
+            QMenu::item { padding:7px 22px; }
+            QMenu::item:selected { background:#42657a; }
             QPushButton {
                 background:#303030; color:#f5f5f5; border:1px solid #555555;
                 border-radius:9px; padding:9px 18px; min-width:75px;
@@ -511,13 +607,64 @@ class AdjustmentDialog(QDialog):
             QPushButton:hover { background:#3a3a3a; border-color:#777777; }
             QPushButton#adjustDone { background:#343434; border-color:#777777; font-weight:700; }
         """)
+        self.refresh_preset_labels()
 
     def values(self):
         return {key: slider.value() for key, slider in self.controls.items()}
 
+    def set_values(self, values):
+        for key, slider in self.controls.items():
+            slider.blockSignals(True)
+            slider.setValue(int(values.get(key, 0)))
+            slider.blockSignals(False)
+            self.value_labels[key].setText(str(slider.value()))
+        self.adjustmentsChanged.emit()
+
+    def _preset_key(self, slot):
+        return f"photo_adjustment_presets/slot_{slot + 1}"
+
+    def _read_preset(self, slot):
+        if self.settings is None:
+            return None
+        raw = self.settings.value(self._preset_key(slot), "")
+        if not raw:
+            return None
+        try:
+            values = json.loads(str(raw))
+            if not isinstance(values, dict):
+                return None
+            return {key: int(values.get(key, 0)) for key, _glyph, _caption in self.CONTROL_SPECS}
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None
+
+    def refresh_preset_labels(self):
+        for slot, button in enumerate(self.preset_buttons):
+            saved = self._read_preset(slot)
+            button.setText(f"Preset {slot + 1}" + ("  ✓" if saved is not None else ""))
+            button.setToolTip("Click to apply saved settings. Open the arrow menu to save or clear this slot.")
+
+    def save_preset(self, slot):
+        if self.settings is not None:
+            self.settings.setValue(self._preset_key(slot), json.dumps(self.values()))
+            self.settings.sync()
+            self.refresh_preset_labels()
+
+    def clear_preset(self, slot):
+        if self.settings is not None:
+            self.settings.remove(self._preset_key(slot))
+            self.settings.sync()
+            self.refresh_preset_labels()
+
+    def apply_preset(self, slot):
+        values = self._read_preset(slot)
+        if values is None:
+            QMessageBox.information(self, "Empty preset",
+                "Adjust the photo, then use this preset's arrow menu to save the settings.")
+            return
+        self.set_values(values)
+
     def reset_values(self):
-        for slider in self.controls.values():
-            slider.setValue(0)
+        self.set_values({key: 0 for key, _glyph, _caption in self.CONTROL_SPECS})
 
 
 class MainWindow(QMainWindow):
@@ -594,10 +741,45 @@ class MainWindow(QMainWindow):
             QPushButton:hover { border-color:#ffffff; background:#ffffff; }
             QPushButton:checked { background:#343434; color:#ffffff; border-color:#777777; }
         """)
-        self.adjustments_dialog = AdjustmentDialog(self)
+        self.adjustments_dialog = AdjustmentDialog(self, self.settings)
+        self.preview_source_image = None
+        self.preview_source_path = None
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(False)
+        self.preview_timer.setInterval(30)
+        self.preview_dirty = False
+        self.preview_timer.timeout.connect(self.render_pending_preview)
+        self.adjustments_dialog.adjustmentsChanged.connect(self.schedule_preview_update)
         self.adjust_button.toggled.connect(self.toggle_adjustments)
         self.adjustments_dialog.finished.connect(lambda _result: self.adjust_button.setChecked(False))
         header.addWidget(self.adjust_button)
+
+        # Separate HD toggle: preview the enhancement and apply it to every output photo.
+        self.hd_button = QPushButton("HD OFF")
+        self.hd_button.setCheckable(True)
+        self.hd_button.setFixedSize(88, 58)
+        self.hd_button.setCursor(Qt.PointingHandCursor)
+        self.hd_button.setToolTip("Enable online Topaz AI precision upscaling (2x) for preview and every output photo")
+        self.hd_button.setStyleSheet("""
+            QPushButton {
+                background:#555555; color:#ffffff; border:1px solid #888888;
+                border-radius:29px; padding:8px 14px; font-size:16px; font-weight:800;
+            }
+            QPushButton:hover { border-color:#ffffff; background:#666666; }
+            QPushButton:checked { background:#176b42; color:#ffffff; border:2px solid #49d18b; }
+        """)
+        self.hd_button.toggled.connect(self.on_hd_toggled)
+        header.addWidget(self.hd_button)
+        self.hd_status_label = QLabel("HD OFF")
+        self.hd_status_label.setAlignment(Qt.AlignCenter)
+        self.hd_status_label.setMinimumWidth(150)
+        self.hd_status_label.setStyleSheet("color:#aaaaaa;font-size:9pt;font-weight:800;padding:5px 9px;border:1px solid #555;border-radius:8px;")
+        self.preview_hd_image = None
+        self.preview_hd_path = None
+        self.hd_api_key = None
+        self.hd_preview_thread = None
+        self.hd_preview_worker = None
+        self.hd_preview_failed_path = None
         page.addLayout(header)
 
         hero = QHBoxLayout()
@@ -616,9 +798,13 @@ class MainWindow(QMainWindow):
         preview_layout = QVBoxLayout(preview_card)
         preview_layout.setContentsMargins(16, 16, 16, 16)
         preview_layout.setSpacing(12)
+        preview_heading = QHBoxLayout()
         preview_head = QLabel("PHOTO PREVIEW")
         preview_head.setObjectName("panelTitle")
-        preview_layout.addWidget(preview_head)
+        preview_heading.addWidget(preview_head)
+        preview_heading.addStretch(1)
+        preview_heading.addWidget(self.hd_status_label)
+        preview_layout.addLayout(preview_heading)
         self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(220, 250)
@@ -784,6 +970,21 @@ class MainWindow(QMainWindow):
 
     def toggle_adjustments(self, checked):
         if checked:
+            # Anchor the adjustment panel to the dashboard's right edge instead
+            # of allowing Qt to centre it over the main window.
+            panel_height = min(780, max(520, self.height() - 150))
+            self.adjustments_dialog.resize(455, panel_height)
+            top_right = self.mapToGlobal(QPoint(self.width(), 0))
+            x = top_right.x() - self.adjustments_dialog.width() - 22
+            y = top_right.y() + 150
+            screen = self.screen()
+            if screen is not None:
+                available = screen.availableGeometry()
+                x = max(available.left() + 10,
+                        min(x, available.right() - self.adjustments_dialog.width() - 10))
+                y = max(available.top() + 10,
+                        min(y, available.bottom() - self.adjustments_dialog.height() - 10))
+            self.adjustments_dialog.move(x, y)
             self.adjustments_dialog.show()
             self.adjustments_dialog.raise_()
             self.adjustments_dialog.activateWindow()
@@ -791,15 +992,220 @@ class MainWindow(QMainWindow):
             self.adjustments_dialog.hide()
 
     def set_files(self, files):
+        self.preview_timer.stop()
+        self.preview_dirty = False
         self.files = list(dict.fromkeys(
             Path(f) for f in files
             if Path(f).suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
         ))
+        self.preview_source_image = None
+        self.preview_source_path = None
+        self.preview_hd_image = None
+        self.preview_hd_path = None
+        self.hd_preview_failed_path = None
         count = len(self.files)
         self.selection_summary.setText(f"{count} PHOTOS SELECTED")
         self.batch_label.setText(f"Total: {count} photos")
         if self.files:
-            pix = QPixmap(str(self.files[0]))
+            self.update_preview()
+        else:
+            self.preview.setPixmap(QPixmap())
+            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
+
+    def get_online_hd_api_key(self):
+        """Read the fal.ai key from the process environment or Windows Credential Manager."""
+        environment_key = os.environ.get("FAL_KEY", "").strip()
+        if environment_key:
+            return environment_key
+        try:
+            import keyring
+            return (keyring.get_password("E-PIX PRO", "fal.ai") or "").strip()
+        except Exception:
+            return ""
+
+    def confirm_online_hd_cloud_consent(self):
+        """Ask before any selected photo is uploaded to the cloud."""
+        if self.settings.value("online_hd_cloud_consent", False, type=bool):
+            return True
+        answer = QMessageBox.question(
+            self, "Online HD photo privacy",
+            "Online HD sends the selected photo to fal.ai cloud storage and Topaz Labs "
+            "for processing. The provider may charge for each preview and output image. "
+            "Do not upload a photo unless you have permission. Continue?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if answer != QMessageBox.Yes:
+            return False
+        self.settings.setValue("online_hd_cloud_consent", True)
+        self.settings.sync()
+        return True
+
+    def configure_online_hd(self):
+        """Securely store the user's own fal.ai API key."""
+        key, accepted = QInputDialog.getText(
+            self, "Configure Online HD",
+            "Enter your fal.ai API key. It will be stored in Windows Credential Manager.",
+            QLineEdit.Password
+        )
+        if not accepted or not key.strip():
+            return ""
+        try:
+            import keyring
+            keyring.set_password("E-PIX PRO", "fal.ai", key.strip())
+        except Exception as exc:
+            QMessageBox.warning(
+                self, "Secure key storage unavailable",
+                "The API key could not be saved securely. Set the FAL_KEY environment "
+                "variable in Windows and restart E-PIX PRO.\n\n" + str(exc)
+            )
+            return ""
+        return key.strip()
+
+    def on_hd_toggled(self, enabled):
+        if enabled:
+            self.hd_preview_failed_path = None
+            if not self.confirm_online_hd_cloud_consent():
+                api_key = ""
+            else:
+                api_key = self.get_online_hd_api_key()
+                if not api_key:
+                    api_key = self.configure_online_hd()
+            if not api_key:
+                self.hd_button.blockSignals(True)
+                self.hd_button.setChecked(False)
+                self.hd_button.blockSignals(False)
+                enabled = False
+            else:
+                self.hd_api_key = api_key
+
+        self.hd_button.setText("HD ON" if enabled else "HD OFF")
+        if enabled:
+            self.hd_status_label.setText("HD ON • ONLINE READY")
+            self.hd_status_label.setStyleSheet(
+                "color:#49d18b;font-size:9pt;font-weight:800;padding:5px 9px;"
+                "border:1px solid #268653;border-radius:8px;"
+            )
+            self.hd_button.setToolTip(
+                "HD ON: Online Topaz Low Resolution V2 precision upscaling, 2x output. "
+                "Face enhancement is disabled."
+            )
+        else:
+            self.hd_status_label.setText("HD OFF")
+            self.hd_status_label.setStyleSheet(
+                "color:#aaaaaa;font-size:9pt;font-weight:800;padding:5px 9px;"
+                "border:1px solid #555;border-radius:8px;"
+            )
+            self.hd_button.setToolTip("HD OFF: standard output processing.")
+        self.schedule_preview_update()
+
+    def start_online_hd_preview(self, source_path):
+        """Run cloud preview off the GUI thread; never freeze the dashboard."""
+        if self.hd_preview_thread is not None and self.hd_preview_thread.isRunning():
+            return
+        if self.preview_source_image is None or not self.hd_api_key:
+            return
+        preview_source = self.preview_source_image.copy()
+        preview_source.thumbnail((800, 800), Image.Resampling.LANCZOS)
+        self.hd_preview_thread = QThread(self)
+        self.hd_preview_worker = OnlineHDPreviewWorker(
+            preview_source, self.hd_api_key, source_path
+        )
+        self.hd_preview_worker.moveToThread(self.hd_preview_thread)
+        self.hd_preview_thread.started.connect(self.hd_preview_worker.run)
+        self.hd_preview_worker.progress.connect(self.on_hd_preview_progress)
+        self.hd_preview_worker.done.connect(self.on_hd_preview_done)
+        self.hd_preview_worker.failed.connect(self.on_hd_preview_failed)
+        self.hd_preview_worker.done.connect(self.hd_preview_thread.quit)
+        self.hd_preview_worker.failed.connect(self.hd_preview_thread.quit)
+        self.hd_preview_thread.finished.connect(self.on_hd_preview_thread_finished)
+        self.hd_preview_thread.finished.connect(self.hd_preview_worker.deleteLater)
+        self.hd_preview_thread.finished.connect(self.hd_preview_thread.deleteLater)
+        self.hd_preview_thread.start()
+
+    def on_hd_preview_progress(self, percent, message):
+        if self.hd_button.isChecked():
+            self.hd_status_label.setText(f"HD ON • CLOUD {percent}%")
+            self.status.setText(message)
+
+    def on_hd_preview_done(self, image, source_path):
+        self.preview_hd_image = image
+        self.preview_hd_path = Path(source_path)
+        if self.hd_button.isChecked():
+            self.hd_status_label.setText("HD ON • ONLINE READY")
+            self.hd_status_label.setStyleSheet(
+                "color:#49d18b;font-size:9pt;font-weight:800;padding:5px 9px;"
+                "border:1px solid #268653;border-radius:8px;"
+            )
+            if self.files and self.files[0] == self.preview_hd_path:
+                self.update_preview()
+
+    def on_hd_preview_failed(self, message, source_path):
+        self.hd_preview_failed_path = Path(source_path)
+        self.hd_status_label.setText("HD ON • ONLINE ERROR")
+        self.hd_status_label.setStyleSheet(
+            "color:#ff7777;font-size:9pt;font-weight:800;padding:5px 9px;"
+            "border:1px solid #aa4444;border-radius:8px;"
+        )
+        self.log.append("Online HD preview failed: " + message)
+
+    def on_hd_preview_thread_finished(self):
+        """If selection changed during a cloud request, start preview for the new photo."""
+        if not self.hd_button.isChecked() or not self.files:
+            return
+        current_path = self.files[0]
+        if self.preview_hd_path != current_path and self.hd_preview_failed_path != current_path:
+            self.update_preview()
+
+    def schedule_preview_update(self):
+        """Throttle preview rendering while keeping slider tracking responsive."""
+        if self.files:
+            self.preview_dirty = True
+            if not self.preview_timer.isActive():
+                self.preview_timer.start()
+
+    def render_pending_preview(self):
+        if self.preview_dirty:
+            self.preview_dirty = False
+            self.update_preview()
+        else:
+            self.preview_timer.stop()
+
+    def update_preview(self):
+        """Render a cached, downscaled preview of the first photo in the selected batch."""
+        if not self.files:
+            self.preview.setPixmap(QPixmap())
+            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
+            return
+        try:
+            current_path = self.files[0]
+            if self.preview_source_path != current_path or self.preview_source_image is None:
+                with Image.open(current_path) as opened:
+                    source = ImageOps.exif_transpose(opened).convert("RGB")
+                # Interactive preview uses a cached 1000px copy; batch output
+                # continues to use the original full-resolution photo.
+                source.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
+                self.preview_source_image = source.copy()
+                self.preview_source_path = current_path
+
+            if self.hd_button.isChecked():
+                if self.preview_hd_path != current_path or self.preview_hd_image is None:
+                    if self.hd_preview_failed_path == current_path:
+                        self.hd_status_label.setText("HD ON • ONLINE ERROR")
+                    else:
+                        self.hd_status_label.setText("HD ON • CLOUD WAITING")
+                        self.start_online_hd_preview(current_path)
+                    image = self.preview_source_image.copy()
+                else:
+                    image = self.preview_hd_image.copy()
+                image = apply_photo_adjustments(image, self.adjustments_dialog.values())
+            else:
+                image = apply_photo_adjustments(
+                    self.preview_source_image.copy(), self.adjustments_dialog.values()
+                )
+            buffer = BytesIO()
+            image.save(buffer, format="JPEG", quality=88)
+            pix = QPixmap()
+            pix.loadFromData(buffer.getvalue(), "JPEG")
             if not pix.isNull():
                 self.preview.setPixmap(pix.scaled(
                     self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
@@ -808,9 +1214,18 @@ class MainWindow(QMainWindow):
             else:
                 self.preview.setPixmap(QPixmap())
                 self.preview.setText("Preview unavailable")
-        else:
-            self.preview.setPixmap(QPixmap())
-            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
+        except Exception as exc:
+            if self.hd_button.isChecked():
+                self.hd_status_label.setText("HD ON • ONLINE ERROR")
+                self.hd_status_label.setStyleSheet(
+                    "color:#ff7777;font-size:9pt;font-weight:800;padding:5px 9px;"
+                    "border:1px solid #aa4444;border-radius:8px;"
+                )
+            self.preview.setPixmap(QPixmap(str(self.files[0])).scaled(
+                self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+            ))
+            self.preview.setText("")
+            self.log.append(f"Adjustment preview unavailable: {exc}")
 
     def clear_selection(self):
         if self.start.isEnabled():
@@ -865,7 +1280,7 @@ class MainWindow(QMainWindow):
     def show_about(self):
         QMessageBox.about(
             self, "About E-PIX PRO",
-            "E-PIX PRO\nProfessional offline passport and ID photo studio.\n35 × 45 mm output."
+            "E-PIX PRO\nPassport and ID photo studio with optional online Topaz HD upscaling.\n35 × 45 mm output."
         )
 
     def start_processing(self):
@@ -873,16 +1288,23 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No photos", "Choose one or more photos first.")
             return
         self.start.setEnabled(False)
-        self.progress.setMaximum(max(1, len(self.files)))
+        self.progress.setMaximum(100)
         self.progress.setValue(0)
         self.progress_percent.setText("0%")
         self.log.clear()
         self.processing_started = time.perf_counter()
         self.elapsed_label.setText("00:00:00")
         self.elapsed_timer.start()
-        self.status.setText("Starting offline processing…")
+        hd_enabled = self.hd_button.isChecked()
+        self.status.setText(
+            "Starting online Topaz HD processing…" if hd_enabled else "Starting portrait processing…"
+        )
+        self.hd_button.setEnabled(False)
         self.thread = QThread()
-        self.worker = Worker(self.files, Path(self.output.text()).expanduser(), self.adjustments_dialog.values())
+        self.worker = Worker(
+            self.files, Path(self.output.text()).expanduser(),
+            self.adjustments_dialog.values(), hd_enabled, self.hd_api_key
+        )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.progress.connect(self.on_progress)
@@ -902,17 +1324,20 @@ class MainWindow(QMainWindow):
         self.elapsed_label.setText(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
 
     def on_progress(self, current, total, message):
-        self.progress.setMaximum(max(1, total))
-        self.progress.setValue(current)
         percent = int((current / max(1, total)) * 100)
+        self.progress.setMaximum(100)
+        self.progress.setValue(max(0, min(100, percent)))
         self.progress_percent.setText(f"{percent}%")
-        self.status.setText(f"Processing {current} of {total}")
-        self.log.append(message)
+        self.status.setText(message)
+        # Keep the activity panel readable: log milestones, not every AI tile.
+        if message.startswith(("Saved ", "FAILED:", "Loading offline")):
+            self.log.append(message)
 
     def on_done(self, ok, errors):
         self.elapsed_timer.stop()
         self.update_elapsed_time()
         self.start.setEnabled(True)
+        self.hd_button.setEnabled(True)
         self.status.setText(f"Finished • {ok} successful • {errors} failed")
         self.log.append(f"Finished: {ok} successful, {errors} failed.")
         self.batch_label.setText(f"Completed: {ok} photos • Failed: {errors}")
@@ -921,11 +1346,12 @@ class MainWindow(QMainWindow):
         self.elapsed_timer.stop()
         self.update_elapsed_time()
         self.start.setEnabled(True)
+        self.hd_button.setEnabled(True)
         self.status.setText("Processing could not start.")
         self.log.append(message)
         QMessageBox.critical(
             self, "Processing error",
-            "Offline processing engine could not start. See activity log for details."
+            "Photo processing could not start. Check the activity log and your internet/API settings."
         )
 
 if __name__ == "__main__":
