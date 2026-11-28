@@ -6,7 +6,6 @@ face enhancement. Passport/ID photos should not have facial details invented.
 from __future__ import annotations
 
 import os
-import time
 from io import BytesIO
 from urllib.request import Request, urlopen
 
