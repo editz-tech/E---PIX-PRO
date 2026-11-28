@@ -5,11 +5,10 @@ from pathlib import Path
 import cv2
 from portrait_alignment import straighten_portrait
 from shadow_matte import build_subject_alpha
-from shadow_correction import remove_portrait_shadows
 import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageOps, ImageFilter, ImageChops, ImageEnhance
-from PySide6.QtCore import QObject, Signal, QThread, QTimer, Qt, QUrl, QSettings
+from PySide6.QtCore import QObject, Signal, QThread, QTimer, Qt, QUrl, QSettings, QPoint
 from PySide6.QtGui import QPixmap, QDesktopServices, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel, QFileDialog, QLineEdit, QProgressBar, QCheckBox, QTextEdit, QGroupBox, QMessageBox, QFrame, QSizePolicy, QDialog, QSlider, QScrollArea)
 
@@ -357,13 +356,11 @@ def apply_photo_adjustments(image, adjustments):
     return result
 
 
-def process_photo(source, destination, session, face_analyzer, adjustments=None, shadow_enabled=False):
+def process_photo(source, destination, session, face_analyzer, adjustments=None):
     with Image.open(source) as opened:
         original = ImageOps.exif_transpose(opened).convert("RGBA")
 
     original, face_box, roll, shoulder_angle = straighten_portrait(original, face_analyzer)
-    if shadow_enabled:
-        original = remove_portrait_shadows(original, face_analyzer)
     cutout = session.remove_background(original)
     # Skip optional per-photo lighting/tone normalization for a faster, neutral pipeline.
     # Use the post-straightening face position to centre the final portrait.
@@ -395,11 +392,10 @@ class Worker(QObject):
     progress = Signal(int, int, str)
     done = Signal(int, int)
     failed = Signal(str)
-    def __init__(self, files, output, adjustments=None, shadow_enabled=False):
+    def __init__(self, files, output, adjustments=None):
         super().__init__()
         self.files, self.output = files, output
         self.adjustments = dict(adjustments or {})
-        self.shadow_enabled = bool(shadow_enabled)
     def run(self):
         try:
             model_dir = resource_path("models")
@@ -413,7 +409,7 @@ class Worker(QObject):
             for i, src in enumerate(self.files, 1):
                 try:
                     target = output_path_for(src, self.output)
-                    framing = process_photo(src, target, session, face_analyzer, self.adjustments, self.shadow_enabled); ok += 1
+                    framing = process_photo(src, target, session, face_analyzer, self.adjustments); ok += 1
                     self.progress.emit(i, len(self.files), f"Saved ({framing}): {src.name} → {target.name}")
                 except Exception as exc:
                     errors += 1; self.progress.emit(i, len(self.files), f"FAILED: {src.name}: {exc}")
@@ -423,6 +419,8 @@ class Worker(QObject):
 
 class AdjustmentDialog(QDialog):
     """Compact dark adjustment panel; values are shared by the entire batch."""
+    adjustmentsChanged = Signal()
+
     CONTROL_SPECS = (
         ("brightness", "☼", "Brightness"),
         ("exposure", "◉", "Exposure"),
@@ -475,6 +473,7 @@ class AdjustmentDialog(QDialog):
             slider.setValue(0)
             slider.setObjectName("photoAdjustmentSlider")
             slider.valueChanged.connect(lambda v, label=value: label.setText(str(v)))
+            slider.valueChanged.connect(lambda _value: self.adjustmentsChanged.emit())
             self.controls[key] = slider
             layout.addWidget(slider)
             layout.addSpacing(5)
@@ -584,25 +583,6 @@ class MainWindow(QMainWindow):
         header.addWidget(self.logo_label)
         header.addStretch(1)
 
-        # Dedicated shadow tool previews the correction and enables it for every batch output.
-        self.shadow_enabled = False
-        self.shadow_button = QPushButton("◐  Shadow")
-        self.shadow_button.setCheckable(True)
-        # Match the Sun–Moon control's exact frame, dimensions and alignment.
-        self.shadow_button.setFixedSize(164, 58)
-        self.shadow_button.setCursor(Qt.PointingHandCursor)
-        self.shadow_button.setToolTip("Preview shadow removal and apply it to all processed photos")
-        self.shadow_button.setStyleSheet("""
-            QPushButton {
-                background:#eeeeee; color:#171717; border:1px solid #aaaaaa;
-                border-radius:29px; padding:8px 18px; font-size:16px; font-weight:700;
-            }
-            QPushButton:hover { border-color:#ffffff; background:#ffffff; }
-            QPushButton:checked { background:#343434; color:#ffffff; border-color:#777777; }
-        """)
-        self.shadow_button.toggled.connect(self.toggle_shadow)
-        header.addWidget(self.shadow_button)
-
         # Single sun/moon control opens the photo-wide light and color tools.
         self.adjust_button = QPushButton("☼     ☾")
         self.adjust_button.setCheckable(True)
@@ -618,6 +598,7 @@ class MainWindow(QMainWindow):
             QPushButton:checked { background:#343434; color:#ffffff; border-color:#777777; }
         """)
         self.adjustments_dialog = AdjustmentDialog(self)
+        self.adjustments_dialog.adjustmentsChanged.connect(self.update_preview)
         self.adjust_button.toggled.connect(self.toggle_adjustments)
         self.adjustments_dialog.finished.connect(lambda _result: self.adjust_button.setChecked(False))
         header.addWidget(self.adjust_button)
@@ -807,6 +788,21 @@ class MainWindow(QMainWindow):
 
     def toggle_adjustments(self, checked):
         if checked:
+            # Anchor the adjustment panel to the dashboard's right edge instead
+            # of allowing Qt to centre it over the main window.
+            panel_height = min(780, max(520, self.height() - 150))
+            self.adjustments_dialog.resize(455, panel_height)
+            top_right = self.mapToGlobal(QPoint(self.width(), 0))
+            x = top_right.x() - self.adjustments_dialog.width() - 22
+            y = top_right.y() + 150
+            screen = self.screen()
+            if screen is not None:
+                available = screen.availableGeometry()
+                x = max(available.left() + 10,
+                        min(x, available.right() - self.adjustments_dialog.width() - 10))
+                y = max(available.top() + 10,
+                        min(y, available.bottom() - self.adjustments_dialog.height() - 10))
+            self.adjustments_dialog.move(x, y)
             self.adjustments_dialog.show()
             self.adjustments_dialog.raise_()
             self.adjustments_dialog.activateWindow()
@@ -827,13 +823,8 @@ class MainWindow(QMainWindow):
             self.preview.setPixmap(QPixmap())
             self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
 
-    def toggle_shadow(self, enabled):
-        self.shadow_enabled = bool(enabled)
-        self.shadow_button.setText("◐  Shadow ON" if enabled else "◐  Shadow")
-        self.update_preview()
-
     def update_preview(self):
-        """Show the selected source photo, with the optional shadow pass previewed."""
+        """Preview the currently displayed source photo with live light/color settings."""
         if not self.files:
             self.preview.setPixmap(QPixmap())
             self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
@@ -841,12 +832,9 @@ class MainWindow(QMainWindow):
         try:
             with Image.open(self.files[0]) as opened:
                 image = ImageOps.exif_transpose(opened).convert("RGBA")
-            if self.shadow_enabled:
-                analyzer = FaceAnalyzer()
-                try:
-                    image = remove_portrait_shadows(image, analyzer)
-                finally:
-                    analyzer.close()
+            # Match the same adjustment function used by batch processing so
+            # every slider change is immediately visible in the dashboard.
+            image = apply_photo_adjustments(image, self.adjustments_dialog.values())
             buffer = BytesIO()
             image.save(buffer, format="PNG")
             pix = QPixmap()
@@ -864,7 +852,7 @@ class MainWindow(QMainWindow):
                 self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
             ))
             self.preview.setText("")
-            self.log.append(f"Shadow preview unavailable: {exc}")
+            self.log.append(f"Adjustment preview unavailable: {exc}")
 
     def clear_selection(self):
         if self.start.isEnabled():
@@ -936,7 +924,7 @@ class MainWindow(QMainWindow):
         self.elapsed_timer.start()
         self.status.setText("Starting offline processing…")
         self.thread = QThread()
-        self.worker = Worker(self.files, Path(self.output.text()).expanduser(), self.adjustments_dialog.values(), self.shadow_enabled)
+        self.worker = Worker(self.files, Path(self.output.text()).expanduser(), self.adjustments_dialog.values())
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.progress.connect(self.on_progress)
