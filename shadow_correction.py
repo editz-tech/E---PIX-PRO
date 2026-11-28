@@ -59,7 +59,7 @@ def remove_portrait_shadows(image, face_analyzer):
     face_hull = cv2.convexHull(points)
     face_core = np.zeros((height, width), dtype=np.uint8)
     cv2.fillConvexPoly(face_core, face_hull, 255)
-    protect_radius = max(3, int(round(face_w * 0.012)))
+    protect_radius = 2
     protect_size = protect_radius * 2 + 1
     protect_kernel = cv2.getStructuringElement(
         cv2.MORPH_ELLIPSE, (protect_size, protect_size)
@@ -79,7 +79,7 @@ def remove_portrait_shadows(image, face_analyzer):
 
     roi = np.zeros((height, width), dtype=bool)
     roi_y0 = max(0, int(y0 + 0.38 * face_h))
-    roi_y1 = min(height, int(y1 + 0.24 * face_h))
+    roi_y1 = min(height, int(y1 + 0.04 * face_h))
     roi_x0 = max(0, int(x0 - 0.20 * face_w))
     roi_x1 = min(width, int(x1 + 0.20 * face_w))
     roi[roi_y0:roi_y1, roi_x0:roi_x1] = True
