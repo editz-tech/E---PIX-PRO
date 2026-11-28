@@ -588,14 +588,17 @@ class MainWindow(QMainWindow):
         self.shadow_enabled = False
         self.shadow_button = QPushButton("◐  Shadow")
         self.shadow_button.setCheckable(True)
-        self.shadow_button.setFixedSize(150, 58)
+        # Match the Sun–Moon control's exact frame, dimensions and alignment.
+        self.shadow_button.setFixedSize(164, 58)
         self.shadow_button.setCursor(Qt.PointingHandCursor)
         self.shadow_button.setToolTip("Preview shadow removal and apply it to all processed photos")
         self.shadow_button.setStyleSheet("""
-            QPushButton { background:#202020; color:#f4f4f4; border:1px solid #777777;
-                border-radius:16px; padding:8px 14px; font-size:14px; font-weight:750; }
-            QPushButton:hover { background:#303030; border-color:#dddddd; }
-            QPushButton:checked { background:#e8e8e8; color:#111111; border-color:#ffffff; }
+            QPushButton {
+                background:#eeeeee; color:#171717; border:1px solid #aaaaaa;
+                border-radius:29px; padding:8px 18px; font-size:16px; font-weight:700;
+            }
+            QPushButton:hover { border-color:#ffffff; background:#ffffff; }
+            QPushButton:checked { background:#343434; color:#ffffff; border-color:#777777; }
         """)
         self.shadow_button.toggled.connect(self.toggle_shadow)
         header.addWidget(self.shadow_button)
