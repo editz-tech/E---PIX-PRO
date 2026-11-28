@@ -9,7 +9,6 @@ on:
       - "assets/**"
       - "portrait_alignment.py"
       - "shadow_matte.py"
-      - "shadow_correction.py"
       - "ai_portrait.py"
       - "E-Pix.spec"
       - "requirements.txt"
