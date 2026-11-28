@@ -1021,21 +1021,25 @@ class MainWindow(QMainWindow):
         except Exception:
             return ""
 
-    def configure_online_hd(self):
-        """Obtain consent and securely store the user's own fal.ai API key."""
-        if not self.settings.value("online_hd_cloud_consent", False, type=bool):
-            answer = QMessageBox.question(
-                self, "Online HD photo privacy",
-                "Online HD sends the selected photo to fal.ai cloud storage and Topaz Labs "
-                "for processing. Do not enable this for a photo unless you have permission "
-                "to upload it. Continue?",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
-            )
-            if answer != QMessageBox.Yes:
-                return ""
-            self.settings.setValue("online_hd_cloud_consent", True)
-            self.settings.sync()
+    def confirm_online_hd_cloud_consent(self):
+        """Ask before any selected photo is uploaded to the cloud."""
+        if self.settings.value("online_hd_cloud_consent", False, type=bool):
+            return True
+        answer = QMessageBox.question(
+            self, "Online HD photo privacy",
+            "Online HD sends the selected photo to fal.ai cloud storage and Topaz Labs "
+            "for processing. Do not enable this for a photo unless you have permission "
+            "to upload it. Continue?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if answer != QMessageBox.Yes:
+            return False
+        self.settings.setValue("online_hd_cloud_consent", True)
+        self.settings.sync()
+        return True
 
+    def configure_online_hd(self):
+        """Securely store the user's own fal.ai API key."""
         key, accepted = QInputDialog.getText(
             self, "Configure Online HD",
             "Enter your fal.ai API key. It will be stored in Windows Credential Manager.",
@@ -1057,9 +1061,12 @@ class MainWindow(QMainWindow):
 
     def on_hd_toggled(self, enabled):
         if enabled:
-            api_key = self.get_online_hd_api_key()
-            if not api_key:
-                api_key = self.configure_online_hd()
+            if not self.confirm_online_hd_cloud_consent():
+                api_key = ""
+            else:
+                api_key = self.get_online_hd_api_key()
+                if not api_key:
+                    api_key = self.configure_online_hd()
             if not api_key:
                 self.hd_button.blockSignals(True)
                 self.hd_button.setChecked(False)
@@ -1309,7 +1316,7 @@ class MainWindow(QMainWindow):
         self.progress_percent.setText(f"{percent}%")
         self.status.setText(message)
         # Keep the activity panel readable: log milestones, not every AI tile.
-        if message.startswith(("Saved ", "FAILED:", "Loading offline", "Online HD")):
+        if message.startswith(("Saved ", "FAILED:", "Loading offline")):
             self.log.append(message)
 
     def on_done(self, ok, errors):
