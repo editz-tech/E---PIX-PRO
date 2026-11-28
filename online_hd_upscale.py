@@ -14,7 +14,7 @@ from PIL import Image
 
 
 APPLICATION = "topaz/upscale/image/precision"
-MODEL = "Standard V2"
+MODEL = "Low Resolution V2"
 UPSCALE_FACTOR = 2.0
 MAX_WAIT_SECONDS = 600
 
