@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 from portrait_alignment import straighten_portrait
 from shadow_matte import build_subject_alpha
+from shadow_correction import remove_portrait_shadows
 import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageOps, ImageFilter, ImageChops, ImageEnhance
@@ -356,11 +357,13 @@ def apply_photo_adjustments(image, adjustments):
     return result
 
 
-def process_photo(source, destination, session, face_analyzer, adjustments=None):
+def process_photo(source, destination, session, face_analyzer, adjustments=None, shadow_enabled=False):
     with Image.open(source) as opened:
         original = ImageOps.exif_transpose(opened).convert("RGBA")
 
     original, face_box, roll, shoulder_angle = straighten_portrait(original, face_analyzer)
+    if shadow_enabled:
+        original = remove_portrait_shadows(original, face_analyzer)
     cutout = session.remove_background(original)
     # Skip optional per-photo lighting/tone normalization for a faster, neutral pipeline.
     # Use the post-straightening face position to centre the final portrait.
@@ -392,10 +395,11 @@ class Worker(QObject):
     progress = Signal(int, int, str)
     done = Signal(int, int)
     failed = Signal(str)
-    def __init__(self, files, output, adjustments=None):
+    def __init__(self, files, output, adjustments=None, shadow_enabled=False):
         super().__init__()
         self.files, self.output = files, output
         self.adjustments = dict(adjustments or {})
+        self.shadow_enabled = bool(shadow_enabled)
     def run(self):
         try:
             model_dir = resource_path("models")
@@ -409,7 +413,7 @@ class Worker(QObject):
             for i, src in enumerate(self.files, 1):
                 try:
                     target = output_path_for(src, self.output)
-                    framing = process_photo(src, target, session, face_analyzer, self.adjustments); ok += 1
+                    framing = process_photo(src, target, session, face_analyzer, self.adjustments, self.shadow_enabled); ok += 1
                     self.progress.emit(i, len(self.files), f"Saved ({framing}): {src.name} → {target.name}")
                 except Exception as exc:
                     errors += 1; self.progress.emit(i, len(self.files), f"FAILED: {src.name}: {exc}")
@@ -579,6 +583,22 @@ class MainWindow(QMainWindow):
             self.logo_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         header.addWidget(self.logo_label)
         header.addStretch(1)
+
+        # Dedicated shadow tool previews the correction and enables it for every batch output.
+        self.shadow_enabled = False
+        self.shadow_button = QPushButton("◐  Shadow")
+        self.shadow_button.setCheckable(True)
+        self.shadow_button.setFixedSize(150, 58)
+        self.shadow_button.setCursor(Qt.PointingHandCursor)
+        self.shadow_button.setToolTip("Preview shadow removal and apply it to all processed photos")
+        self.shadow_button.setStyleSheet("""
+            QPushButton { background:#202020; color:#f4f4f4; border:1px solid #777777;
+                border-radius:16px; padding:8px 14px; font-size:14px; font-weight:750; }
+            QPushButton:hover { background:#303030; border-color:#dddddd; }
+            QPushButton:checked { background:#e8e8e8; color:#111111; border-color:#ffffff; }
+        """)
+        self.shadow_button.toggled.connect(self.toggle_shadow)
+        header.addWidget(self.shadow_button)
 
         # Single sun/moon control opens the photo-wide light and color tools.
         self.adjust_button = QPushButton("☼     ☾")
@@ -799,7 +819,35 @@ class MainWindow(QMainWindow):
         self.selection_summary.setText(f"{count} PHOTOS SELECTED")
         self.batch_label.setText(f"Total: {count} photos")
         if self.files:
-            pix = QPixmap(str(self.files[0]))
+            self.update_preview()
+        else:
+            self.preview.setPixmap(QPixmap())
+            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
+
+    def toggle_shadow(self, enabled):
+        self.shadow_enabled = bool(enabled)
+        self.shadow_button.setText("◐  Shadow ON" if enabled else "◐  Shadow")
+        self.update_preview()
+
+    def update_preview(self):
+        """Show the selected source photo, with the optional shadow pass previewed."""
+        if not self.files:
+            self.preview.setPixmap(QPixmap())
+            self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
+            return
+        try:
+            with Image.open(self.files[0]) as opened:
+                image = ImageOps.exif_transpose(opened).convert("RGBA")
+            if self.shadow_enabled:
+                analyzer = FaceAnalyzer()
+                try:
+                    image = remove_portrait_shadows(image, analyzer)
+                finally:
+                    analyzer.close()
+            buffer = BytesIO()
+            image.save(buffer, format="PNG")
+            pix = QPixmap()
+            pix.loadFromData(buffer.getvalue(), "PNG")
             if not pix.isNull():
                 self.preview.setPixmap(pix.scaled(
                     self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
@@ -808,9 +856,12 @@ class MainWindow(QMainWindow):
             else:
                 self.preview.setPixmap(QPixmap())
                 self.preview.setText("Preview unavailable")
-        else:
-            self.preview.setPixmap(QPixmap())
-            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
+        except Exception as exc:
+            self.preview.setPixmap(QPixmap(str(self.files[0])).scaled(
+                self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+            ))
+            self.preview.setText("")
+            self.log.append(f"Shadow preview unavailable: {exc}")
 
     def clear_selection(self):
         if self.start.isEnabled():
@@ -882,7 +933,7 @@ class MainWindow(QMainWindow):
         self.elapsed_timer.start()
         self.status.setText("Starting offline processing…")
         self.thread = QThread()
-        self.worker = Worker(self.files, Path(self.output.text()).expanduser(), self.adjustments_dialog.values())
+        self.worker = Worker(self.files, Path(self.output.text()).expanduser(), self.adjustments_dialog.values(), self.shadow_enabled)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.progress.connect(self.on_progress)
