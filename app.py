@@ -459,7 +459,7 @@ class Worker(QObject):
 class OnlineHDPreviewWorker(QObject):
     progress = Signal(int, str)
     done = Signal(object, str)
-    failed = Signal(str)
+    failed = Signal(str, str)
 
     def __init__(self, image, api_key, source_path):
         super().__init__()
@@ -475,7 +475,7 @@ class OnlineHDPreviewWorker(QObject):
             )
             self.done.emit(enhanced, self.source_path)
         except Exception as exc:
-            self.failed.emit(str(exc))
+            self.failed.emit(str(exc), self.source_path)
 
 
 class AdjustmentDialog(QDialog):
@@ -779,6 +779,7 @@ class MainWindow(QMainWindow):
         self.hd_api_key = None
         self.hd_preview_thread = None
         self.hd_preview_worker = None
+        self.hd_preview_failed_path = None
         page.addLayout(header)
 
         hero = QHBoxLayout()
@@ -1001,6 +1002,7 @@ class MainWindow(QMainWindow):
         self.preview_source_path = None
         self.preview_hd_image = None
         self.preview_hd_path = None
+        self.hd_preview_failed_path = None
         count = len(self.files)
         self.selection_summary.setText(f"{count} PHOTOS SELECTED")
         self.batch_label.setText(f"Total: {count} photos")
@@ -1061,6 +1063,7 @@ class MainWindow(QMainWindow):
 
     def on_hd_toggled(self, enabled):
         if enabled:
+            self.hd_preview_failed_path = None
             if not self.confirm_online_hd_cloud_consent():
                 api_key = ""
             else:
@@ -1114,6 +1117,7 @@ class MainWindow(QMainWindow):
         self.hd_preview_worker.failed.connect(self.on_hd_preview_failed)
         self.hd_preview_worker.done.connect(self.hd_preview_thread.quit)
         self.hd_preview_worker.failed.connect(self.hd_preview_thread.quit)
+        self.hd_preview_thread.finished.connect(self.on_hd_preview_thread_finished)
         self.hd_preview_thread.finished.connect(self.hd_preview_worker.deleteLater)
         self.hd_preview_thread.finished.connect(self.hd_preview_thread.deleteLater)
         self.hd_preview_thread.start()
@@ -1135,14 +1139,21 @@ class MainWindow(QMainWindow):
             if self.files and self.files[0] == self.preview_hd_path:
                 self.update_preview()
 
-    def on_hd_preview_failed(self, message):
+    def on_hd_preview_failed(self, message, source_path):
+        self.hd_preview_failed_path = Path(source_path)
         self.hd_status_label.setText("HD ON • ONLINE ERROR")
         self.hd_status_label.setStyleSheet(
             "color:#ff7777;font-size:9pt;font-weight:800;padding:5px 9px;"
             "border:1px solid #aa4444;border-radius:8px;"
         )
         self.log.append("Online HD preview failed: " + message)
-        if self.files:
+
+    def on_hd_preview_thread_finished(self):
+        """If selection changed during a cloud request, start preview for the new photo."""
+        if not self.hd_button.isChecked() or not self.files:
+            return
+        current_path = self.files[0]
+        if self.preview_hd_path != current_path and self.hd_preview_failed_path != current_path:
             self.update_preview()
 
     def schedule_preview_update(self):
@@ -1178,8 +1189,11 @@ class MainWindow(QMainWindow):
 
             if self.hd_button.isChecked():
                 if self.preview_hd_path != current_path or self.preview_hd_image is None:
-                    self.hd_status_label.setText("HD ON • CLOUD WAITING")
-                    self.start_online_hd_preview(current_path)
+                    if self.hd_preview_failed_path == current_path:
+                        self.hd_status_label.setText("HD ON • ONLINE ERROR")
+                    else:
+                        self.hd_status_label.setText("HD ON • CLOUD WAITING")
+                        self.start_online_hd_preview(current_path)
                     image = self.preview_source_image.copy()
                 else:
                     image = self.preview_hd_image.copy()
@@ -1202,7 +1216,7 @@ class MainWindow(QMainWindow):
                 self.preview.setText("Preview unavailable")
         except Exception as exc:
             if self.hd_button.isChecked():
-                self.hd_status_label.setText("HD ON • AI ERROR")
+                self.hd_status_label.setText("HD ON • ONLINE ERROR")
                 self.hd_status_label.setStyleSheet(
                     "color:#ff7777;font-size:9pt;font-weight:800;padding:5px 9px;"
                     "border:1px solid #aa4444;border-radius:8px;"
