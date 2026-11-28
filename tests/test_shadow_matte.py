@@ -11,8 +11,8 @@ class ShadowMatteTests(unittest.TestCase):
     def test_smooth_neutral_shadow_outside_subject_is_removed(self):
         h = w = 120
         raw = np.full((h, w), 0.03, dtype=np.float32)
-        cv2.circle(raw, (60, 60), 34, 0.46, -1)
         cv2.circle(raw, (60, 60), 25, 0.96, -1)
+        cv2.circle(raw, (60, 60), 34, 0.46, -1)
 
         rgb = np.full((h, w, 3), 255, dtype=np.uint8)
         cv2.circle(rgb, (60, 60), 34, (165, 165, 165), -1)
@@ -25,8 +25,8 @@ class ShadowMatteTests(unittest.TestCase):
     def test_dark_hair_and_saturated_skin_are_not_classified_as_shadow(self):
         h = w = 120
         raw = np.full((h, w), 0.03, dtype=np.float32)
-        cv2.circle(raw, (60, 60), 34, 0.46, -1)
         cv2.circle(raw, (60, 60), 25, 0.96, -1)
+        cv2.circle(raw, (60, 60), 34, 0.46, -1)
 
         rgb = np.full((h, w, 3), 255, dtype=np.uint8)
         cv2.circle(rgb, (60, 60), 34, (165, 165, 165), -1)
