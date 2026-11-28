@@ -109,7 +109,7 @@ class RealESRGANUpscaler:
 
         if np.any(weights <= 0):
             raise RuntimeError("Real-ESRGAN tiling left unprocessed image pixels.")
-        result = np.clip(
+        result = np.rint(np.clip(
             accumulated / weights[:, :, None] * 255.0, 0, 255
-        ).astype(np.uint8)
+        )).astype(np.uint8)
         return Image.fromarray(result, mode="RGB")
