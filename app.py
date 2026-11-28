@@ -977,10 +977,6 @@ class MainWindow(QMainWindow):
                     "color:#49d18b;font-size:9pt;font-weight:800;padding:5px 9px;"
                     "border:1px solid #268653;border-radius:8px;"
                 )
-                self.hd_status_label.setStyleSheet(
-                    "color:#49d18b;font-size:9pt;font-weight:800;padding:5px 9px;"
-                    "border:1px solid #268653;border-radius:8px;"
-                )
             else:
                 self.hd_status_label.setText("HD ON • MODEL MISSING")
                 self.hd_status_label.setStyleSheet(
@@ -1044,6 +1040,10 @@ class MainWindow(QMainWindow):
                     self.preview_hd_image.copy(), self.adjustments_dialog.values()
                 )
                 self.hd_status_label.setText("HD ON • AI READY")
+                self.hd_status_label.setStyleSheet(
+                    "color:#49d18b;font-size:9pt;font-weight:800;padding:5px 9px;"
+                    "border:1px solid #268653;border-radius:8px;"
+                )
             else:
                 image = apply_photo_adjustments(
                     self.preview_source_image.copy(), self.adjustments_dialog.values()
