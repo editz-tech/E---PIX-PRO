@@ -18,6 +18,12 @@ The offline workflow does not generatively redraw the face or request an API key
 
 The offline background-removal model segments the existing subject. It does not generate missing shoulders or invent new clothing. Shoulder leveling is selective: portraits with a detected shoulder-line deviation below 2 degrees are left unchanged, while clearly uneven shoulders are corrected using a smooth lower-body warp that does not locally reshape the face. The supplied shoulder reference is treated as a geometric guide for balanced, front-facing shoulder placement; it is not pasted into the output, so the original input shirt colour, fabric and texture remain the source. When shoulder landmarks are missing or unreliable, the app flags the photo for manual review instead of changing an already-good shoulder. Framing now includes more of the upper shoulders and chest, and uncertain or residual shoulder alignment is flagged for manual review. This version does not contain a generative body/clothing inpainting model: it cannot reliably invent genuinely missing shoulders, chest, or shirt fabric. If a source photo is genuinely side-facing (yaw), has an occluded shoulder, or lacks enough body pixels, the workflow cannot create a reliable frontal face or realistic missing clothing. Such cases must be reviewed or retaken rather than silently fabricated.
 
+## Dashboard Shadow tool
+
+The dashboard includes an optional **Shadow** toggle. When enabled, the selected source photo is updated in the preview and the same offline correction is applied to every photo in the next batch. When disabled, the existing processing pipeline is unchanged.
+
+The correction is deliberately conservative: it uses the existing MediaPipe face landmarks to protect the central face, limits candidate pixels to skin-coloured areas around the ears and neck, and adjusts LAB lightness rather than globally changing brightness, warmth, saturation or shirt colour. It does not synthesize or redraw facial features. Results can vary with lighting, skin tone, camera white balance and the original shadow; inspect outputs before official use.
+
 ## Build
 
 Install dependencies from `requirements.txt`. Package `app.py` and the `models/u2net.onnx` asset with the Windows application.
