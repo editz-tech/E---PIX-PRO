@@ -4,7 +4,7 @@ Windows passport and ID photo studio with local portrait processing and optional
 
 ## HD photo enhancement
 
-The dashboard's separate **HD** toggle uses **Topaz Labs Gigapixel Precision (Low Resolution V2)** through the fal.ai hosted inference API. This is a cloud-only feature; no offline HD model or ONNX HD engine is bundled.
+The dashboard's separate **HD** toggle uses **Topaz Labs Gigapixel Precision (Low Resolution V2)** through the fal.ai hosted inference API. This feature uses cloud inference exclusively; no HD model weights are included in the application.
 
 - **HD ON** is green and shows **HD ON • ONLINE READY** after an API key is configured.
 - Preview enhancement runs in a background thread, so the dashboard remains responsive. Preview results are cached for the selected photo while brightness/contrast adjustments are changed.
