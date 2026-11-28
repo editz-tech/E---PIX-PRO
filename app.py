@@ -356,7 +356,29 @@ def apply_photo_adjustments(image, adjustments):
     return result
 
 
-def process_photo(source, destination, session, face_analyzer, adjustments=None):
+
+def enhance_hd_image(image):
+    """Conservative detail enhancement and 2x Lanczos upscaling.
+
+    This improves apparent clarity and output pixel dimensions without
+    generative face reconstruction, facial reshaping, or colour replacement.
+    It cannot recover detail that was never captured in a very blurry source.
+    """
+    rgb = image.convert("RGB")
+    pixels = np.asarray(rgb, dtype=np.uint8)
+    # Gentle edge-preserving denoise at the source resolution.
+    denoised = cv2.bilateralFilter(pixels, d=5, sigmaColor=18, sigmaSpace=18)
+    # 2x high-quality resampling gives a larger print/export file.
+    height, width = denoised.shape[:2]
+    enlarged = cv2.resize(
+        denoised, (width * 2, height * 2), interpolation=cv2.INTER_LANCZOS4
+    )
+    result = Image.fromarray(enlarged, mode="RGB")
+    # Mild sharpening restores edge crispness after denoising/resampling.
+    return result.filter(ImageFilter.UnsharpMask(radius=1.25, percent=115, threshold=3))
+
+
+def process_photo(source, destination, session, face_analyzer, adjustments=None, hd_enabled=False):
     with Image.open(source) as opened:
         original = ImageOps.exif_transpose(opened).convert("RGBA")
 
@@ -366,7 +388,10 @@ def process_photo(source, destination, session, face_analyzer, adjustments=None)
     # Use the post-straightening face position to centre the final portrait.
     result = passport_crop(cutout, face_box)
     result = apply_photo_adjustments(result, adjustments or {})
-    result = result.filter(ImageFilter.UnsharpMask(radius=0.9, percent=105, threshold=3))
+    if hd_enabled:
+        result = enhance_hd_image(result)
+    else:
+        result = result.filter(ImageFilter.UnsharpMask(radius=0.9, percent=105, threshold=3))
     destination.parent.mkdir(parents=True, exist_ok=True)
     suffix = destination.suffix.lower()
     if suffix in (".jpg", ".jpeg"):
@@ -392,10 +417,11 @@ class Worker(QObject):
     progress = Signal(int, int, str)
     done = Signal(int, int)
     failed = Signal(str)
-    def __init__(self, files, output, adjustments=None):
+    def __init__(self, files, output, adjustments=None, hd_enabled=False):
         super().__init__()
         self.files, self.output = files, output
         self.adjustments = dict(adjustments or {})
+        self.hd_enabled = bool(hd_enabled)
     def run(self):
         try:
             model_dir = resource_path("models")
@@ -409,7 +435,7 @@ class Worker(QObject):
             for i, src in enumerate(self.files, 1):
                 try:
                     target = output_path_for(src, self.output)
-                    framing = process_photo(src, target, session, face_analyzer, self.adjustments); ok += 1
+                    framing = process_photo(src, target, session, face_analyzer, self.adjustments, self.hd_enabled); ok += 1
                     self.progress.emit(i, len(self.files), f"Saved ({framing}): {src.name} → {target.name}")
                 except Exception as exc:
                     errors += 1; self.progress.emit(i, len(self.files), f"FAILED: {src.name}: {exc}")
@@ -692,6 +718,23 @@ class MainWindow(QMainWindow):
         self.adjust_button.toggled.connect(self.toggle_adjustments)
         self.adjustments_dialog.finished.connect(lambda _result: self.adjust_button.setChecked(False))
         header.addWidget(self.adjust_button)
+
+        # Separate HD toggle: preview the enhancement and apply it to every output photo.
+        self.hd_button = QPushButton("HD")
+        self.hd_button.setCheckable(True)
+        self.hd_button.setFixedSize(88, 58)
+        self.hd_button.setCursor(Qt.PointingHandCursor)
+        self.hd_button.setToolTip("Enable conservative HD enhancement and 2x high-quality upscaling for preview and all processed photos")
+        self.hd_button.setStyleSheet("""
+            QPushButton {
+                background:#eeeeee; color:#171717; border:1px solid #aaaaaa;
+                border-radius:29px; padding:8px 16px; font-size:19px; font-weight:800;
+            }
+            QPushButton:hover { border-color:#ffffff; background:#ffffff; }
+            QPushButton:checked { background:#343434; color:#ffffff; border-color:#777777; }
+        """)
+        self.hd_button.toggled.connect(self.on_hd_toggled)
+        header.addWidget(self.hd_button)
         page.addLayout(header)
 
         hero = QHBoxLayout()
@@ -917,6 +960,14 @@ class MainWindow(QMainWindow):
             self.preview.setPixmap(QPixmap())
             self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
 
+    def on_hd_toggled(self, enabled):
+        self.hd_button.setToolTip(
+            "HD enhancement is ON: preview and all processed photos use 2x output."
+            if enabled else
+            "HD enhancement is OFF: use the standard output resolution."
+        )
+        self.schedule_preview_update()
+
     def schedule_preview_update(self):
         """Throttle preview rendering while keeping slider tracking responsive."""
         if self.files:
@@ -951,6 +1002,8 @@ class MainWindow(QMainWindow):
             image = apply_photo_adjustments(
                 self.preview_source_image.copy(), self.adjustments_dialog.values()
             )
+            if self.hd_button.isChecked():
+                image = enhance_hd_image(image)
             buffer = BytesIO()
             image.save(buffer, format="JPEG", quality=88)
             pix = QPixmap()
@@ -1040,7 +1093,10 @@ class MainWindow(QMainWindow):
         self.elapsed_timer.start()
         self.status.setText("Starting offline processing…")
         self.thread = QThread()
-        self.worker = Worker(self.files, Path(self.output.text()).expanduser(), self.adjustments_dialog.values())
+        self.worker = Worker(
+            self.files, Path(self.output.text()).expanduser(),
+            self.adjustments_dialog.values(), self.hd_button.isChecked()
+        )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.progress.connect(self.on_progress)
