@@ -9,6 +9,7 @@ on:
       - "app.py"
       - "portrait_alignment.py"
       - "shadow_matte.py"
+      - "hd_super_resolution.py"
       - "tests/**"
       - ".github/workflows/test-alignment.yml"
   pull_request:
@@ -32,8 +33,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install geometry test dependencies
-        run: python -m pip install numpy==1.26.4 Pillow==11.1.0 opencv-python-headless==4.10.0.84
+        run: python -m pip install numpy==1.26.4 Pillow==11.1.0 opencv-python-headless==4.10.0.84 onnxruntime==1.20.1
       - name: Compile application and alignment module
-        run: python -m py_compile app.py portrait_alignment.py
+        run: python -m py_compile app.py portrait_alignment.py hd_super_resolution.py
       - name: Run portrait alignment regression tests
         run: python -m unittest discover -s tests -v
