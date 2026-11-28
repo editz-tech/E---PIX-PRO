@@ -95,18 +95,21 @@ def build_subject_alpha(raw_prediction, rgb):
     mean_sq = cv2.boxFilter(gray * gray, cv2.CV_32F, (9, 9), normalize=True)
     local_std = np.sqrt(np.maximum(mean_sq - mean * mean, 0.0))
 
-    sure_fg = (raw_full >= 0.72).astype(np.uint8)
+    # Use a high-confidence core as the distance reference. The previous
+    # 0.72 cutoff and 0.76 candidate ceiling were too restrictive: U2Net can
+    # assign fairly high foreground confidence to smooth grey cast shadows.
+    sure_fg = (raw_full >= 0.90).astype(np.uint8)
     if np.any(sure_fg):
         outside = (1 - sure_fg).astype(np.uint8)
         distance = cv2.distanceTransform(outside, cv2.DIST_L2, 3)
-        band_width = max(8.0, min(rgb.size) * 0.022)
+        band_width = max(8.0, min(rgb.size) * 0.035)
         shadow_band = (
             (sure_fg == 0) &
             (distance <= band_width) &
-            (raw_full < 0.76) &
-            (saturation < 60) &
-            (gray >= 35.0) & (gray <= 242.0) &
-            (local_std < 88.0)
+            (raw_full < 0.98) &
+            (saturation < 55) &
+            (gray >= 55.0) & (gray <= 238.0) &
+            (local_std < 45.0)
         )
         mask[shadow_band] = 0.0
 
