@@ -95,29 +95,22 @@ def build_subject_alpha(raw_prediction, rgb):
     mean_sq = cv2.boxFilter(gray * gray, cv2.CV_32F, (9, 9), normalize=True)
     local_std = np.sqrt(np.maximum(mean_sq - mean * mean, 0.0))
 
-    # Use a high-confidence core as the distance reference. The previous
-    # 0.72 cutoff and 0.76 candidate ceiling were too restrictive: U2Net can
-    # assign fairly high foreground confidence to smooth grey cast shadows.
-    sure_fg = (raw_full >= 0.90).astype(np.uint8)
+    sure_fg = (raw_full >= 0.72).astype(np.uint8)
     if np.any(sure_fg):
         outside = (1 - sure_fg).astype(np.uint8)
         distance = cv2.distanceTransform(outside, cv2.DIST_L2, 3)
-        band_width = max(8.0, min(rgb.size) * 0.035)
+        band_width = max(8.0, min(rgb.size) * 0.022)
         shadow_band = (
             (sure_fg == 0) &
             (distance <= band_width) &
-            (raw_full < 0.98) &
-            (saturation < 55) &
-            (gray >= 55.0) & (gray <= 238.0) &
-            (local_std < 45.0)
+            (raw_full < 0.76) &
+            (saturation < 60) &
+            (gray >= 35.0) & (gray <= 242.0) &
+            (local_std < 88.0)
         )
         mask[shadow_band] = 0.0
 
     mask = _guided_alpha_refine(mask, rgb)
-    # Guided refinement can reintroduce alpha into a confidently detected
-    # neutral cast-shadow band. Reapply this conservative exclusion afterward.
-    if np.any(sure_fg):
-        mask[shadow_band] = 0.0
     cleaned_rgb = _decontaminate_edge_rgb(rgb_array, mask)
     # rgb is a private RGB copy created by U2NetSession; update it before the
     # RGBA foreground is assembled so new backgrounds do not inherit the
