@@ -915,7 +915,7 @@ class MainWindow(QMainWindow):
             self.update_preview()
         else:
             self.preview.setPixmap(QPixmap())
-            self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
+            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
 
     def schedule_preview_update(self):
         """Throttle preview rendering while keeping slider tracking responsive."""
@@ -935,7 +935,7 @@ class MainWindow(QMainWindow):
         """Render a cached, downscaled preview of the first photo in the selected batch."""
         if not self.files:
             self.preview.setPixmap(QPixmap())
-            self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
+            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
             return
         try:
             current_path = self.files[0]
