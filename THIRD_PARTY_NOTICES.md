@@ -2,7 +2,7 @@ THIRD-PARTY NOTICES
 
 Online HD enhancement
 - Provider: fal.ai hosted inference API.
-- Model family: Topaz Labs Gigapixel Precision, Standard V2.
+- Model family: Topaz Labs Gigapixel Precision, Low Resolution V2.
 - The model is accessed remotely and is not bundled with E-PIX PRO.
 - Online HD requires the user's own fal.ai API key, internet access, and may incur provider charges.
 - The app disables Topaz face enhancement for passport-photo use. Precision upscaling is intended to stay faithful to source pixels, but no AI upscaler can guarantee pixel-identical facial details. Review every result before official use.
