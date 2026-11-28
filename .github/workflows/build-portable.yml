@@ -71,7 +71,6 @@ jobs:
             throw "U2Net model is unexpectedly small ($($model.Length) bytes)."
           }
           Write-Host "Source U2Net model verified: $($model.Length) bytes"
-          Write-Host "Source Real-ESRGAN model verified: $((Get-Item $hdModel).Length) bytes"
 
       - name: Prepare mascot icon for Windows executable
         shell: pwsh
