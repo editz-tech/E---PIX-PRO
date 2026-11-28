@@ -833,7 +833,7 @@ class MainWindow(QMainWindow):
         """Show the selected source photo, with the optional shadow pass previewed."""
         if not self.files:
             self.preview.setPixmap(QPixmap())
-            self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
+            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
             return
         try:
             with Image.open(self.files[0]) as opened:
