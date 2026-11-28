@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os, sys, traceback, time, base64
+import os, sys, traceback, time, base64, json
 from io import BytesIO
 from pathlib import Path
 import cv2
@@ -10,7 +10,7 @@ import onnxruntime as ort
 from PIL import Image, ImageOps, ImageFilter, ImageChops, ImageEnhance
 from PySide6.QtCore import QObject, Signal, QThread, QTimer, Qt, QUrl, QSettings, QPoint
 from PySide6.QtGui import QPixmap, QDesktopServices, QIcon
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel, QFileDialog, QLineEdit, QProgressBar, QCheckBox, QTextEdit, QGroupBox, QMessageBox, QFrame, QSizePolicy, QDialog, QSlider, QScrollArea)
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel, QFileDialog, QLineEdit, QProgressBar, QCheckBox, QTextEdit, QGroupBox, QMessageBox, QFrame, QSizePolicy, QDialog, QSlider, QScrollArea, QToolButton, QMenu)
 
 APP_NAME = "E-PIX PRO"
 RATIO = 35 / 45
@@ -418,68 +418,94 @@ class Worker(QObject):
 
 
 class AdjustmentDialog(QDialog):
-    """Compact dark adjustment panel; values are shared by the entire batch."""
+    """Windows-style smooth photo controls with four persistent adjustment presets."""
     adjustmentsChanged = Signal()
-
     CONTROL_SPECS = (
-        ("brightness", "☼", "Brightness"),
-        ("exposure", "◉", "Exposure"),
-        ("contrast", "◐", "Contrast"),
-        ("highlights", "◌", "Highlights"),
-        ("shadows", "◍", "Shadows"),
-        ("vignette", "●", "Vignette"),
-        ("saturation", "✎", "Saturation"),
-        ("warmth", "♨", "Warmth"),
+        ("brightness", "☼", "Brightness"), ("exposure", "◉", "Exposure"),
+        ("contrast", "◐", "Contrast"), ("highlights", "◌", "Highlights"),
+        ("shadows", "◍", "Shadows"), ("vignette", "●", "Vignette"),
+        ("saturation", "✎", "Saturation"), ("warmth", "♨", "Warmth"),
     )
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, settings=None):
         super().__init__(parent)
         self.setWindowTitle("Photo Adjustments")
         self.setModal(False)
         self.setMinimumSize(430, 700)
         self.resize(455, 780)
+        self.settings = settings
         self.controls = {}
+        self.value_labels = {}
+        self.preset_buttons = []
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 14, 18, 16)
         outer.setSpacing(10)
+
+        preset_title = QLabel("MY PRESETS")
+        preset_title.setObjectName("adjustSection")
+        outer.addWidget(preset_title)
+        preset_grid = QGridLayout()
+        preset_grid.setContentsMargins(0, 0, 0, 8)
+        preset_grid.setHorizontalSpacing(8)
+        preset_grid.setVerticalSpacing(8)
+        for slot in range(4):
+            preset = QToolButton()
+            preset.setText(f"Preset {slot + 1}")
+            preset.setObjectName("adjustPreset")
+            preset.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            preset.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+            preset.setMinimumHeight(42)
+            preset.setCursor(Qt.PointingHandCursor)
+            preset.setToolTip("Click to apply. Use the arrow to save or clear this preset.")
+            menu = QMenu(preset)
+            save_action = menu.addAction("Save current adjustments")
+            save_action.triggered.connect(lambda _checked=False, index=slot: self.save_preset(index))
+            clear_action = menu.addAction("Clear preset")
+            clear_action.triggered.connect(lambda _checked=False, index=slot: self.clear_preset(index))
+            preset.setMenu(menu)
+            preset.clicked.connect(lambda _checked=False, index=slot: self.apply_preset(index))
+            self.preset_buttons.append(preset)
+            preset_grid.addWidget(preset, slot // 2, slot % 2)
+        outer.addLayout(preset_grid)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         body = QWidget()
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(16)
-        title = QLabel("Light")
+        layout.setSpacing(13)
+        title = QLabel("ADJUSTMENTS")
         title.setObjectName("adjustSection")
         layout.addWidget(title)
         for key, glyph, caption in self.CONTROL_SPECS:
-            if key == "saturation":
-                color_title = QLabel("Color")
-                color_title.setObjectName("adjustSection")
-                color_title.setContentsMargins(0, 24, 0, 0)
-                layout.addWidget(color_title)
             row = QHBoxLayout()
             name = QLabel(f"{glyph}  {caption}")
             name.setObjectName("adjustName")
             value = QLabel("0")
             value.setObjectName("adjustValue")
             value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            value.setMinimumWidth(30)
+            value.setMinimumWidth(36)
             row.addWidget(name, 1)
             row.addWidget(value)
             layout.addLayout(row)
             slider = QSlider(Qt.Horizontal)
             slider.setRange(-100, 100)
             slider.setValue(0)
+            slider.setTracking(True)
+            slider.setSingleStep(1)
+            slider.setPageStep(5)
             slider.setObjectName("photoAdjustmentSlider")
             slider.valueChanged.connect(lambda v, label=value: label.setText(str(v)))
             slider.valueChanged.connect(lambda _value: self.adjustmentsChanged.emit())
             self.controls[key] = slider
+            self.value_labels[key] = value
             layout.addWidget(slider)
-            layout.addSpacing(5)
+            layout.addSpacing(3)
         layout.addStretch(1)
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
+
         buttons = QHBoxLayout()
         reset = QPushButton("Reset")
         reset.clicked.connect(self.reset_values)
@@ -493,20 +519,26 @@ class AdjustmentDialog(QDialog):
         self.setStyleSheet("""
             QDialog { background:#242424; color:#f1f1f1; font-family:"Segoe UI"; }
             QLabel { color:#f1f1f1; font-size:11pt; }
-            QLabel#adjustSection { font-size:13pt; font-weight:750; padding:4px 0; }
-            QLabel#adjustName, QLabel#adjustValue { font-size:11pt; }
-            QSlider#photoAdjustmentSlider { min-height:25px; }
-            QSlider#photoAdjustmentSlider::groove:horizontal {
-                height:5px; background:#505050; border-radius:2px;
-            }
-            QSlider#photoAdjustmentSlider::sub-page:horizontal,
-            QSlider#photoAdjustmentSlider::add-page:horizontal {
-                background:#505050; border-radius:2px;
-            }
+            QLabel#adjustSection { font-size:11pt; font-weight:800; padding:5px 0; letter-spacing:0.6px; }
+            QLabel#adjustName, QLabel#adjustValue { font-size:10pt; }
+            QSlider#photoAdjustmentSlider { min-height:28px; }
+            QSlider#photoAdjustmentSlider::groove:horizontal { height:5px; background:#555555; border-radius:2px; }
+            QSlider#photoAdjustmentSlider::sub-page:horizontal { background:#42aee8; border-radius:2px; }
+            QSlider#photoAdjustmentSlider::add-page:horizontal { background:#555555; border-radius:2px; }
             QSlider#photoAdjustmentSlider::handle:horizontal {
-                background:#42c5ff; border:5px solid #414141;
-                width:18px; height:18px; margin:-8px 0; border-radius:13px;
+                background:#f5f5f5; border:2px solid #42aee8;
+                width:16px; height:16px; margin:-7px 0; border-radius:9px;
             }
+            QSlider#photoAdjustmentSlider::handle:horizontal:hover { background:#ffffff; border:3px solid #42c5ff; }
+            QToolButton#adjustPreset {
+                background:#343434; color:#f5f5f5; border:1px solid #666666;
+                border-radius:8px; padding:8px 10px; font-size:10pt; font-weight:700;
+            }
+            QToolButton#adjustPreset:hover { background:#414141; border-color:#42aee8; }
+            QToolButton#adjustPreset::menu-button { border-left:1px solid #666666; width:24px; }
+            QMenu { background:#303030; color:#f5f5f5; border:1px solid #666666; }
+            QMenu::item { padding:7px 22px; }
+            QMenu::item:selected { background:#42657a; }
             QPushButton {
                 background:#303030; color:#f5f5f5; border:1px solid #555555;
                 border-radius:9px; padding:9px 18px; min-width:75px;
@@ -514,13 +546,64 @@ class AdjustmentDialog(QDialog):
             QPushButton:hover { background:#3a3a3a; border-color:#777777; }
             QPushButton#adjustDone { background:#343434; border-color:#777777; font-weight:700; }
         """)
+        self.refresh_preset_labels()
 
     def values(self):
         return {key: slider.value() for key, slider in self.controls.items()}
 
+    def set_values(self, values):
+        for key, slider in self.controls.items():
+            slider.blockSignals(True)
+            slider.setValue(int(values.get(key, 0)))
+            slider.blockSignals(False)
+            self.value_labels[key].setText(str(slider.value()))
+        self.adjustmentsChanged.emit()
+
+    def _preset_key(self, slot):
+        return f"photo_adjustment_presets/slot_{slot + 1}"
+
+    def _read_preset(self, slot):
+        if self.settings is None:
+            return None
+        raw = self.settings.value(self._preset_key(slot), "")
+        if not raw:
+            return None
+        try:
+            values = json.loads(str(raw))
+            if not isinstance(values, dict):
+                return None
+            return {key: int(values.get(key, 0)) for key, _glyph, _caption in self.CONTROL_SPECS}
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None
+
+    def refresh_preset_labels(self):
+        for slot, button in enumerate(self.preset_buttons):
+            saved = self._read_preset(slot)
+            button.setText(f"Preset {slot + 1}" + ("  ✓" if saved is not None else ""))
+            button.setToolTip("Click to apply saved settings. Open the arrow menu to save or clear this slot.")
+
+    def save_preset(self, slot):
+        if self.settings is not None:
+            self.settings.setValue(self._preset_key(slot), json.dumps(self.values()))
+            self.settings.sync()
+            self.refresh_preset_labels()
+
+    def clear_preset(self, slot):
+        if self.settings is not None:
+            self.settings.remove(self._preset_key(slot))
+            self.settings.sync()
+            self.refresh_preset_labels()
+
+    def apply_preset(self, slot):
+        values = self._read_preset(slot)
+        if values is None:
+            QMessageBox.information(self, "Empty preset",
+                "Adjust the photo, then use this preset's arrow menu to save the settings.")
+            return
+        self.set_values(values)
+
     def reset_values(self):
-        for slider in self.controls.values():
-            slider.setValue(0)
+        self.set_values({key: 0 for key, _glyph, _caption in self.CONTROL_SPECS})
 
 
 class MainWindow(QMainWindow):
@@ -597,8 +680,14 @@ class MainWindow(QMainWindow):
             QPushButton:hover { border-color:#ffffff; background:#ffffff; }
             QPushButton:checked { background:#343434; color:#ffffff; border-color:#777777; }
         """)
-        self.adjustments_dialog = AdjustmentDialog(self)
-        self.adjustments_dialog.adjustmentsChanged.connect(self.update_preview)
+        self.adjustments_dialog = AdjustmentDialog(self, self.settings)
+        self.preview_source_image = None
+        self.preview_source_path = None
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.setInterval(30)
+        self.preview_timer.timeout.connect(self.update_preview)
+        self.adjustments_dialog.adjustmentsChanged.connect(self.schedule_preview_update)
         self.adjust_button.toggled.connect(self.toggle_adjustments)
         self.adjustments_dialog.finished.connect(lambda _result: self.adjust_button.setChecked(False))
         header.addWidget(self.adjust_button)
@@ -810,10 +899,13 @@ class MainWindow(QMainWindow):
             self.adjustments_dialog.hide()
 
     def set_files(self, files):
+        self.preview_timer.stop()
         self.files = list(dict.fromkeys(
             Path(f) for f in files
             if Path(f).suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
         ))
+        self.preview_source_image = None
+        self.preview_source_path = None
         count = len(self.files)
         self.selection_summary.setText(f"{count} PHOTOS SELECTED")
         self.batch_label.setText(f"Total: {count} photos")
@@ -821,24 +913,37 @@ class MainWindow(QMainWindow):
             self.update_preview()
         else:
             self.preview.setPixmap(QPixmap())
-            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
+            self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
+
+    def schedule_preview_update(self):
+        """Debounce expensive image work so the slider thumb tracks the mouse smoothly."""
+        if self.files:
+            self.preview_timer.start()
 
     def update_preview(self):
-        """Preview the currently displayed source photo with live light/color settings."""
+        """Render a cached, downscaled preview of the first photo in the selected batch."""
         if not self.files:
             self.preview.setPixmap(QPixmap())
-            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
+            self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
             return
         try:
-            with Image.open(self.files[0]) as opened:
-                image = ImageOps.exif_transpose(opened).convert("RGBA")
-            # Match the same adjustment function used by batch processing so
-            # every slider change is immediately visible in the dashboard.
-            image = apply_photo_adjustments(image, self.adjustments_dialog.values())
+            current_path = self.files[0]
+            if self.preview_source_path != current_path or self.preview_source_image is None:
+                with Image.open(current_path) as opened:
+                    source = ImageOps.exif_transpose(opened).convert("RGB")
+                # Interactive preview uses a cached 1000px copy; batch output
+                # continues to use the original full-resolution photo.
+                source.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
+                self.preview_source_image = source.copy()
+                self.preview_source_path = current_path
+
+            image = apply_photo_adjustments(
+                self.preview_source_image.copy(), self.adjustments_dialog.values()
+            )
             buffer = BytesIO()
-            image.save(buffer, format="PNG")
+            image.save(buffer, format="JPEG", quality=88)
             pix = QPixmap()
-            pix.loadFromData(buffer.getvalue(), "PNG")
+            pix.loadFromData(buffer.getvalue(), "JPEG")
             if not pix.isNull():
                 self.preview.setPixmap(pix.scaled(
                     self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
