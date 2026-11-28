@@ -390,19 +390,21 @@ def process_photo(source, destination, session, face_analyzer, adjustments=None,
     result = apply_photo_adjustments(result, adjustments or {})
     if hd_enabled:
         result = enhance_hd_image(result)
+        # Keep the passport's physical print size at 35 × 45 mm after 2x upscaling.
+        output_dpi = (DPI[0] * 2, DPI[1] * 2)
     else:
         result = result.filter(ImageFilter.UnsharpMask(radius=0.9, percent=105, threshold=3))
+        output_dpi = DPI
     destination.parent.mkdir(parents=True, exist_ok=True)
     suffix = destination.suffix.lower()
     if suffix in (".jpg", ".jpeg"):
-        result.save(destination, "JPEG", quality=96, dpi=DPI, optimize=False)
+        result.save(destination, "JPEG", quality=96, dpi=output_dpi, optimize=False)
     elif suffix == ".png":
-        # Lower compression spends less CPU; pixel data and output dimensions are unchanged.
-        result.save(destination, "PNG", dpi=DPI, optimize=False, compress_level=3)
+        result.save(destination, "PNG", dpi=output_dpi, optimize=False, compress_level=3)
     elif suffix in (".tif", ".tiff"):
-        result.save(destination, "TIFF", dpi=DPI, compression="tiff_lzw")
+        result.save(destination, "TIFF", dpi=output_dpi, compression="tiff_lzw")
     elif suffix == ".bmp":
-        result.save(destination, "BMP", dpi=DPI)
+        result.save(destination, "BMP", dpi=output_dpi)
     elif suffix == ".webp":
         result.save(destination, "WEBP", quality=96, method=4)
     else:
