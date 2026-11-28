@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 from portrait_alignment import straighten_portrait
 from shadow_matte import build_subject_alpha
+from hd_super_resolution import RealESRGANUpscaler
 import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageOps, ImageFilter, ImageChops, ImageEnhance
@@ -357,25 +358,16 @@ def apply_photo_adjustments(image, adjustments):
 
 
 
-def enhance_hd_image(image):
-    """Conservative detail enhancement and 2x Lanczos upscaling.
+_HD_UPSCALER = None
 
-    This improves apparent clarity and output pixel dimensions without
-    generative face reconstruction, facial reshaping, or colour replacement.
-    It cannot recover detail that was never captured in a very blurry source.
-    """
-    rgb = image.convert("RGB")
-    pixels = np.asarray(rgb, dtype=np.uint8)
-    # Gentle edge-preserving denoise at the source resolution.
-    denoised = cv2.bilateralFilter(pixels, d=5, sigmaColor=18, sigmaSpace=18)
-    # 2x high-quality resampling gives a larger print/export file.
-    height, width = denoised.shape[:2]
-    enlarged = cv2.resize(
-        denoised, (width * 2, height * 2), interpolation=cv2.INTER_LANCZOS4
-    )
-    result = Image.fromarray(enlarged, mode="RGB")
-    # Mild sharpening restores edge crispness after denoising/resampling.
-    return result.filter(ImageFilter.UnsharpMask(radius=1.25, percent=115, threshold=3))
+
+def enhance_hd_image(image):
+    """Run the verified offline Real-ESRGAN x4plus model."""
+    global _HD_UPSCALER
+    if _HD_UPSCALER is None:
+        model_path = resource_path("models/realesrgan_x4plus.onnx")
+        _HD_UPSCALER = RealESRGANUpscaler(model_path)
+    return _HD_UPSCALER.upscale(image)
 
 
 def process_photo(source, destination, session, face_analyzer, adjustments=None, hd_enabled=False):
@@ -387,12 +379,13 @@ def process_photo(source, destination, session, face_analyzer, adjustments=None,
     # Skip optional per-photo lighting/tone normalization for a faster, neutral pipeline.
     # Use the post-straightening face position to centre the final portrait.
     result = passport_crop(cutout, face_box)
-    result = apply_photo_adjustments(result, adjustments or {})
     if hd_enabled:
         result = enhance_hd_image(result)
-        # Keep the passport's physical print size at 35 × 45 mm after 2x upscaling.
-        output_dpi = (DPI[0] * 2, DPI[1] * 2)
+        # 4x AI output plus 4x DPI metadata preserves the 35 × 45 mm print size.
+        output_dpi = (DPI[0] * 4, DPI[1] * 4)
+        result = apply_photo_adjustments(result, adjustments or {})
     else:
+        result = apply_photo_adjustments(result, adjustments or {})
         result = result.filter(ImageFilter.UnsharpMask(radius=0.9, percent=105, threshold=3))
         output_dpi = DPI
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -722,21 +715,27 @@ class MainWindow(QMainWindow):
         header.addWidget(self.adjust_button)
 
         # Separate HD toggle: preview the enhancement and apply it to every output photo.
-        self.hd_button = QPushButton("HD")
+        self.hd_button = QPushButton("HD OFF")
         self.hd_button.setCheckable(True)
         self.hd_button.setFixedSize(88, 58)
         self.hd_button.setCursor(Qt.PointingHandCursor)
-        self.hd_button.setToolTip("Enable conservative HD enhancement and 2x high-quality upscaling for preview and all processed photos")
+        self.hd_button.setToolTip("Enable offline AI Super Resolution (Real-ESRGAN 4x) for preview and every output photo")
         self.hd_button.setStyleSheet("""
             QPushButton {
-                background:#eeeeee; color:#171717; border:1px solid #aaaaaa;
-                border-radius:29px; padding:8px 16px; font-size:19px; font-weight:800;
+                background:#555555; color:#ffffff; border:1px solid #888888;
+                border-radius:29px; padding:8px 14px; font-size:16px; font-weight:800;
             }
-            QPushButton:hover { border-color:#ffffff; background:#ffffff; }
-            QPushButton:checked { background:#343434; color:#ffffff; border-color:#777777; }
+            QPushButton:hover { border-color:#ffffff; background:#666666; }
+            QPushButton:checked { background:#176b42; color:#ffffff; border:2px solid #49d18b; }
         """)
         self.hd_button.toggled.connect(self.on_hd_toggled)
         header.addWidget(self.hd_button)
+        self.hd_status_label = QLabel("HD OFF")
+        self.hd_status_label.setAlignment(Qt.AlignCenter)
+        self.hd_status_label.setMinimumWidth(150)
+        self.hd_status_label.setStyleSheet("color:#aaaaaa;font-size:9pt;font-weight:800;padding:5px 9px;border:1px solid #555;border-radius:8px;")
+        self.preview_hd_image = None
+        self.preview_hd_path = None
         page.addLayout(header)
 
         hero = QHBoxLayout()
@@ -755,9 +754,13 @@ class MainWindow(QMainWindow):
         preview_layout = QVBoxLayout(preview_card)
         preview_layout.setContentsMargins(16, 16, 16, 16)
         preview_layout.setSpacing(12)
+        preview_heading = QHBoxLayout()
         preview_head = QLabel("PHOTO PREVIEW")
         preview_head.setObjectName("panelTitle")
-        preview_layout.addWidget(preview_head)
+        preview_heading.addWidget(preview_head)
+        preview_heading.addStretch(1)
+        preview_heading.addWidget(self.hd_status_label)
+        preview_layout.addLayout(preview_heading)
         self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(220, 250)
@@ -953,6 +956,8 @@ class MainWindow(QMainWindow):
         ))
         self.preview_source_image = None
         self.preview_source_path = None
+        self.preview_hd_image = None
+        self.preview_hd_path = None
         count = len(self.files)
         self.selection_summary.setText(f"{count} PHOTOS SELECTED")
         self.batch_label.setText(f"Total: {count} photos")
@@ -963,11 +968,31 @@ class MainWindow(QMainWindow):
             self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
 
     def on_hd_toggled(self, enabled):
-        self.hd_button.setToolTip(
-            "HD enhancement is ON: preview and all processed photos use 2x output."
-            if enabled else
-            "HD enhancement is OFF: use the standard output resolution."
-        )
+        self.hd_button.setText("HD ON" if enabled else "HD OFF")
+        if enabled:
+            model_path = resource_path("models/realesrgan_x4plus.onnx")
+            if model_path.is_file():
+                self.hd_status_label.setText("HD ON • AI READY")
+                self.hd_status_label.setStyleSheet(
+                    "color:#49d18b;font-size:9pt;font-weight:800;padding:5px 9px;"
+                    "border:1px solid #268653;border-radius:8px;"
+                )
+            else:
+                self.hd_status_label.setText("HD ON • MODEL MISSING")
+                self.hd_status_label.setStyleSheet(
+                    "color:#ff7777;font-size:9pt;font-weight:800;padding:5px 9px;"
+                    "border:1px solid #aa4444;border-radius:8px;"
+                )
+            self.hd_button.setToolTip(
+                "HD ON: Real-ESRGAN AI Super Resolution, 4x output for preview and all batch photos."
+            )
+        else:
+            self.hd_status_label.setText("HD OFF")
+            self.hd_status_label.setStyleSheet(
+                "color:#aaaaaa;font-size:9pt;font-weight:800;padding:5px 9px;"
+                "border:1px solid #555;border-radius:8px;"
+            )
+            self.hd_button.setToolTip("HD OFF: standard output processing.")
         self.schedule_preview_update()
 
     def schedule_preview_update(self):
@@ -1001,11 +1026,24 @@ class MainWindow(QMainWindow):
                 self.preview_source_image = source.copy()
                 self.preview_source_path = current_path
 
-            image = apply_photo_adjustments(
-                self.preview_source_image.copy(), self.adjustments_dialog.values()
-            )
             if self.hd_button.isChecked():
-                image = enhance_hd_image(image)
+                # AI preview is generated once per selected source; slider changes
+                # reuse the cached AI result instead of rerunning the neural model.
+                if self.preview_hd_path != current_path or self.preview_hd_image is None:
+                    self.hd_status_label.setText("HD ON • ENHANCING…")
+                    self.hd_status_label.repaint()
+                    preview_source = self.preview_source_image.copy()
+                    preview_source.thumbnail((384, 384), Image.Resampling.LANCZOS)
+                    self.preview_hd_image = enhance_hd_image(preview_source)
+                    self.preview_hd_path = current_path
+                image = apply_photo_adjustments(
+                    self.preview_hd_image.copy(), self.adjustments_dialog.values()
+                )
+                self.hd_status_label.setText("HD ON • AI READY")
+            else:
+                image = apply_photo_adjustments(
+                    self.preview_source_image.copy(), self.adjustments_dialog.values()
+                )
             buffer = BytesIO()
             image.save(buffer, format="JPEG", quality=88)
             pix = QPixmap()
@@ -1019,6 +1057,12 @@ class MainWindow(QMainWindow):
                 self.preview.setPixmap(QPixmap())
                 self.preview.setText("Preview unavailable")
         except Exception as exc:
+            if self.hd_button.isChecked():
+                self.hd_status_label.setText("HD ON • AI ERROR")
+                self.hd_status_label.setStyleSheet(
+                    "color:#ff7777;font-size:9pt;font-weight:800;padding:5px 9px;"
+                    "border:1px solid #aa4444;border-radius:8px;"
+                )
             self.preview.setPixmap(QPixmap(str(self.files[0])).scaled(
                 self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
             ))
@@ -1093,11 +1137,15 @@ class MainWindow(QMainWindow):
         self.processing_started = time.perf_counter()
         self.elapsed_label.setText("00:00:00")
         self.elapsed_timer.start()
-        self.status.setText("Starting offline processing…")
+        hd_enabled = self.hd_button.isChecked()
+        self.status.setText(
+            "Starting offline AI HD processing…" if hd_enabled else "Starting offline processing…"
+        )
+        self.hd_button.setEnabled(False)
         self.thread = QThread()
         self.worker = Worker(
             self.files, Path(self.output.text()).expanduser(),
-            self.adjustments_dialog.values(), self.hd_button.isChecked()
+            self.adjustments_dialog.values(), hd_enabled
         )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
@@ -1129,6 +1177,7 @@ class MainWindow(QMainWindow):
         self.elapsed_timer.stop()
         self.update_elapsed_time()
         self.start.setEnabled(True)
+        self.hd_button.setEnabled(True)
         self.status.setText(f"Finished • {ok} successful • {errors} failed")
         self.log.append(f"Finished: {ok} successful, {errors} failed.")
         self.batch_label.setText(f"Completed: {ok} photos • Failed: {errors}")
@@ -1137,6 +1186,7 @@ class MainWindow(QMainWindow):
         self.elapsed_timer.stop()
         self.update_elapsed_time()
         self.start.setEnabled(True)
+        self.hd_button.setEnabled(True)
         self.status.setText("Processing could not start.")
         self.log.append(message)
         QMessageBox.critical(
