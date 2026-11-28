@@ -7,18 +7,11 @@ datas = [
 ]
 binaries = []
 hiddenimports = []
-for package in ("onnxruntime", "PIL", "numpy", "cv2", "mediapipe", "fal_client", "keyring"):
+for package in ("onnxruntime", "PIL", "numpy", "cv2", "mediapipe"):
     d, b, h = collect_all(package)
     datas += d
     binaries += b
     hiddenimports += h
-
-hiddenimports += [
-    "keyring.backends.Windows",
-    "keyring.backends.Windows.WinVaultKeyring",
-    "keyring.backends.chainer",
-    "keyring.backends.fail",
-]
 
 a = Analysis(
     ["app.py"], pathex=[], binaries=binaries, datas=datas,
