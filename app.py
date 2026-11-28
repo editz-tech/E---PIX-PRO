@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os, sys, traceback, time, base64, json
+import os, sys, traceback, time, base64, json, threading
 from io import BytesIO
 from pathlib import Path
 import cv2
@@ -393,10 +393,13 @@ class Worker(QObject):
     progress = Signal(int, int, str)
     done = Signal(int, int)
     failed = Signal(str)
-    def __init__(self, files, output, adjustments=None):
+    def __init__(self, files, output, adjustments=None, pause_event=None, cancel_event=None):
         super().__init__()
         self.files, self.output = files, output
         self.adjustments = dict(adjustments or {})
+        self.pause_event = pause_event or threading.Event()
+        self.pause_event.set()
+        self.cancel_event = cancel_event or threading.Event()
     def run(self):
         try:
             model_dir = resource_path("models")
@@ -410,6 +413,12 @@ class Worker(QObject):
             ok = errors = 0
             total_photos = max(1, len(self.files))
             for i, src in enumerate(self.files, 1):
+                # Pause/cancel are checked between photos so an in-flight photo
+                # can finish safely without leaving a partially-written output.
+                while not self.cancel_event.is_set() and not self.pause_event.wait(0.1):
+                    pass
+                if self.cancel_event.is_set():
+                    break
                 try:
                     base_percent = int(((i - 1) / total_photos) * 100)
                     self.progress.emit(
@@ -646,6 +655,10 @@ class MainWindow(QMainWindow):
         self.processing_started = None
         self.thread = None
         self.worker = None
+        self.pause_event = None
+        self.cancel_event = None
+        self.is_paused = False
+        self.clear_when_stopped = False
 
         root = QWidget()
         root.setObjectName("root")
@@ -847,6 +860,11 @@ class MainWindow(QMainWindow):
         self.start.setMinimumHeight(52)
         self.start.clicked.connect(self.start_processing)
         progress_layout.addWidget(self.start)
+        self.pause_button = QPushButton("Ⅱ  PAUSE")
+        self.pause_button.setMinimumHeight(48)
+        self.pause_button.setEnabled(False)
+        self.pause_button.clicked.connect(self.toggle_pause)
+        progress_layout.addWidget(self.pause_button)
         content.addWidget(progress_card, 3)
         page.addLayout(content, 1)
 
@@ -995,13 +1013,38 @@ class MainWindow(QMainWindow):
             self.log.append(f"Adjustment preview unavailable: {exc}")
 
     def clear_selection(self):
-        if self.start.isEnabled():
+        if self.thread is not None and self.thread.isRunning():
+            # Cancel after the current photo finishes; do not leave a partial file.
+            self.clear_when_stopped = True
+            self.cancel_event.set()
+            self.pause_event.set()
+            self.pause_button.setEnabled(False)
+            self.start.setEnabled(False)
+            self.status.setText("Stopping process and clearing dashboard…")
             self.set_files([])
             self.log.clear()
             self.progress.setValue(0)
             self.progress_percent.setText("0%")
-            self.status.setText("Ready to process")
+            self.selection_summary.setText("0 PHOTOS SELECTED")
+            self.batch_label.setText("Total: 0 photos")
+            self.elapsed_timer.stop()
+            self.processing_started = None
             self.elapsed_label.setText("00:00:00")
+            return
+        self.set_files([])
+        self.log.clear()
+        self.progress.setValue(0)
+        self.progress_percent.setText("0%")
+        self.progress.setMaximum(100)
+        self.progress_percent.setText("0%")
+        self.status.setText("Ready to process")
+        self.elapsed_timer.stop()
+        self.processing_started = None
+        self.elapsed_label.setText("00:00:00")
+        self.batch_label.setText("Total: 0 photos")
+        self.selection_summary.setText("0 PHOTOS SELECTED")
+        self.pause_button.setEnabled(False)
+        self.pause_button.setText("Ⅱ  PAUSE")
 
     def choose_single(self):
         f, _ = QFileDialog.getOpenFileName(
@@ -1050,11 +1093,34 @@ class MainWindow(QMainWindow):
             "E-PIX PRO\nPassport and ID photo studio.\n35 × 45 mm output."
         )
 
+    def toggle_pause(self):
+        if self.thread is None or not self.thread.isRunning() or self.cancel_event is None:
+            return
+        if self.is_paused:
+            self.pause_event.set()
+            self.is_paused = False
+            self.pause_button.setText("Ⅱ  PAUSE")
+            self.status.setText("Resuming photo processing…")
+            self.elapsed_timer.start()
+        else:
+            self.pause_event.clear()
+            self.is_paused = True
+            self.pause_button.setText("▶  RESUME")
+            self.status.setText("Paused — press Resume to continue")
+            self.elapsed_timer.stop()
+
     def start_processing(self):
         if not self.files:
             QMessageBox.warning(self, "No photos", "Choose one or more photos first.")
             return
         self.start.setEnabled(False)
+        self.pause_event = threading.Event()
+        self.pause_event.set()
+        self.cancel_event = threading.Event()
+        self.is_paused = False
+        self.clear_when_stopped = False
+        self.pause_button.setEnabled(True)
+        self.pause_button.setText("Ⅱ  PAUSE")
         self.progress.setMaximum(100)
         self.progress.setValue(0)
         self.progress_percent.setText("0%")
@@ -1066,7 +1132,7 @@ class MainWindow(QMainWindow):
         self.thread = QThread()
         self.worker = Worker(
             self.files, Path(self.output.text()).expanduser(),
-            self.adjustments_dialog.values()
+            self.adjustments_dialog.values(), self.pause_event, self.cancel_event
         )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
@@ -1098,16 +1164,44 @@ class MainWindow(QMainWindow):
 
     def on_done(self, ok, errors):
         self.elapsed_timer.stop()
+        if self.clear_when_stopped:
+            self.start.setEnabled(True)
+            self.pause_button.setEnabled(False)
+            self.pause_button.setText("Ⅱ  PAUSE")
+            self.status.setText("Ready to process")
+            self.progress.setValue(0)
+            self.progress_percent.setText("0%")
+            self.elapsed_label.setText("00:00:00")
+            self.batch_label.setText("Total: 0 photos")
+            self.selection_summary.setText("0 PHOTOS SELECTED")
+            self.log.clear()
+            self.clear_when_stopped = False
+            self.processing_started = None
+            return
         self.update_elapsed_time()
         self.start.setEnabled(True)
+        self.pause_button.setEnabled(False)
+        self.pause_button.setText("Ⅱ  PAUSE")
+        self.is_paused = False
         self.status.setText(f"Finished • {ok} successful • {errors} failed")
         self.log.append(f"Finished: {ok} successful, {errors} failed.")
         self.batch_label.setText(f"Completed: {ok} photos • Failed: {errors}")
 
     def on_failed(self, message):
         self.elapsed_timer.stop()
+        if self.clear_when_stopped:
+            self.start.setEnabled(True)
+            self.pause_button.setEnabled(False)
+            self.pause_button.setText("Ⅱ  PAUSE")
+            self.clear_when_stopped = False
+            self.processing_started = None
+            self.status.setText("Ready to process")
+            self.log.clear()
+            return
         self.update_elapsed_time()
         self.start.setEnabled(True)
+        self.pause_button.setEnabled(False)
+        self.pause_button.setText("Ⅱ  PAUSE")
         self.status.setText("Processing could not start.")
         self.log.append(message)
         QMessageBox.critical(
