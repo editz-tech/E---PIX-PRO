@@ -1086,7 +1086,7 @@ class MainWindow(QMainWindow):
                 "border:1px solid #268653;border-radius:8px;"
             )
             self.hd_button.setToolTip(
-                "HD ON: Online Topaz Standard V2 precision upscaling, 2x output. "
+                "HD ON: Online Topaz Low Resolution V2 precision upscaling, 2x output. "
                 "Face enhancement is disabled."
             )
         else:
