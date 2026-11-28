@@ -16,7 +16,6 @@ on:
     paths:
       - "app.py"
       - "portrait_alignment.py"
-      - "online_hd_upscale.py"
       - "tests/**"
       - ".github/workflows/test-alignment.yml"
 
