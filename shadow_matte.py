@@ -111,6 +111,10 @@ def build_subject_alpha(raw_prediction, rgb):
         mask[shadow_band] = 0.0
 
     mask = _guided_alpha_refine(mask, rgb)
+    # Guided refinement can reintroduce alpha into a confidently detected
+    # neutral cast-shadow band. Reapply this conservative exclusion afterward.
+    if np.any(sure_fg):
+        mask[shadow_band] = 0.0
     cleaned_rgb = _decontaminate_edge_rgb(rgb_array, mask)
     # rgb is a private RGB copy created by U2NetSession; update it before the
     # RGBA foreground is assembled so new backgrounds do not inherit the
