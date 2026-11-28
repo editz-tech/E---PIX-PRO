@@ -2,6 +2,19 @@
 
 Windows passport and ID photo studio using bundled offline AI processing.
 
+## HD photo enhancement
+
+The dashboard's separate **HD** toggle runs offline Real-ESRGAN x4plus super-resolution through the already-used ONNX Runtime dependency. The ONNX model is downloaded at build time, checked against a pinned SHA-256 digest, and bundled with both Windows distributions. After installation, HD processing works offline and does not require an API key.
+
+- **HD ON** is shown in green on the dashboard button and as **HD ON • AI READY** beside the photo preview. During preview inference the status changes to **HD ON • ENHANCING…**; failures are clearly labelled **HD ON • AI ERROR**.
+- **HD OFF** is shown in grey and uses the standard processing path.
+- The AI model outputs 4× pixel dimensions. Output DPI metadata is multiplied by four so the physical passport print dimensions remain 35 × 45 mm.
+- Preview AI inference is cached per selected photo, so brightness/contrast adjustments reuse the enhanced preview rather than rerunning the AI model for every slider movement.
+- Batch processing applies the same AI model to each full-resolution passport crop. The model runs locally on the CPU; processing can take longer on large batches.
+- Super-resolution estimates plausible fine detail. It cannot guarantee recovery of information absent from a very small, blurred, or compressed original. Inspect every result, especially facial details, before official use.
+
+The model weights are Real-ESRGAN x4plus, derived from the upstream BSD-3-Clause Real-ESRGAN project. See `THIRD_PARTY_NOTICES.md` for attribution and licence information.
+
 ## Processing mode
 
 E-PIX PRO runs its portrait workflow locally using the bundled ONNX background-segmentation model and MediaPipe face/pose landmarks.
