@@ -22,7 +22,7 @@ The offline background-removal model segments the existing subject. It does not 
 
 The dashboard includes an optional **Shadow** toggle. When enabled, the selected source photo is updated in the preview and the same offline correction is applied to every photo in the next batch. When disabled, the existing processing pipeline is unchanged.
 
-The correction uses the existing MediaPipe face landmarks to protect the face and targets smooth, neutral-grey cast shadows immediately outside the ears, jaw and upper-neck silhouette. It replaces only detected background-shadow pixels with the sampled plain background colour; it does not globally change brightness, warmth, saturation or shirt colour, and it does not synthesize or redraw facial features. Results vary with the source photo and should be reviewed before official use.
+The correction uses the existing MediaPipe face landmarks to protect the face and targets smooth, neutral-grey cast shadows immediately outside the ears, jaw and upper side-neck silhouette, stopping above the shirt collar. It replaces only detected background-shadow pixels with the sampled plain background colour; it does not globally change brightness, warmth, saturation or shirt colour, and it does not synthesize or redraw facial features. Results vary with the source photo and should be reviewed before official use.
 
 ## Build
 
