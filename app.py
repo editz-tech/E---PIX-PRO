@@ -1030,8 +1030,8 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self, "Online HD photo privacy",
             "Online HD sends the selected photo to fal.ai cloud storage and Topaz Labs "
-            "for processing. Do not enable this for a photo unless you have permission "
-            "to upload it. Continue?",
+            "for processing. The provider may charge for each preview and output image. "
+            "Do not upload a photo unless you have permission. Continue?",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
         )
         if answer != QMessageBox.Yes:
