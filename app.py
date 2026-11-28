@@ -361,16 +361,17 @@ def apply_photo_adjustments(image, adjustments):
 _HD_UPSCALER = None
 
 
-def enhance_hd_image(image):
-    """Run the verified offline Real-ESRGAN x4plus model."""
+def enhance_hd_image(image, progress_callback=None):
+    """Run the verified offline Real-ESRGAN x4plus model with optional progress."""
     global _HD_UPSCALER
     if _HD_UPSCALER is None:
         model_path = resource_path("models/realesrgan_x4plus.onnx")
         _HD_UPSCALER = RealESRGANUpscaler(model_path)
-    return _HD_UPSCALER.upscale(image)
+    return _HD_UPSCALER.upscale(image, progress_callback=progress_callback)
 
 
-def process_photo(source, destination, session, face_analyzer, adjustments=None, hd_enabled=False):
+def process_photo(source, destination, session, face_analyzer, adjustments=None,
+                  hd_enabled=False, progress_callback=None):
     with Image.open(source) as opened:
         original = ImageOps.exif_transpose(opened).convert("RGBA")
 
@@ -380,7 +381,7 @@ def process_photo(source, destination, session, face_analyzer, adjustments=None,
     # Use the post-straightening face position to centre the final portrait.
     result = passport_crop(cutout, face_box)
     if hd_enabled:
-        result = enhance_hd_image(result)
+        result = enhance_hd_image(result, progress_callback=progress_callback)
         # 4x AI output plus 4x DPI metadata preserves the 35 × 45 mm print size.
         output_dpi = (DPI[0] * 4, DPI[1] * 4)
         result = apply_photo_adjustments(result, adjustments or {})
@@ -424,18 +425,48 @@ class Worker(QObject):
             model = model_dir / "u2net.onnx"
             if not model.exists():
                 raise RuntimeError("Offline AI model missing. Reinstall the application.")
+            self.progress.emit(0, 100, "Loading offline portrait AI models…")
             session = U2NetSession(model)
             face_analyzer = FaceAnalyzer()
             ok = errors = 0
+            total_photos = max(1, len(self.files))
             for i, src in enumerate(self.files, 1):
                 try:
+                    base_percent = int(((i - 1) / total_photos) * 100)
+                    self.progress.emit(
+                        base_percent, 100,
+                        f"Preparing photo {i} of {len(self.files)}: {src.name}"
+                    )
                     target = output_path_for(src, self.output)
-                    framing = process_photo(src, target, session, face_analyzer, self.adjustments, self.hd_enabled); ok += 1
-                    self.progress.emit(i, len(self.files), f"Saved ({framing}): {src.name} → {target.name}")
+
+                    def report_hd_tile(done_tiles, total_tiles, photo_index=i, photo_name=src.name):
+                        fraction = done_tiles / max(1, total_tiles)
+                        percent = int(((photo_index - 1 + fraction) / total_photos) * 100)
+                        self.progress.emit(
+                            percent, 100,
+                            f"HD enhancing photo {photo_index}/{len(self.files)} • "
+                            f"AI tile {done_tiles}/{total_tiles} • {photo_name}"
+                        )
+
+                    framing = process_photo(
+                        src, target, session, face_analyzer,
+                        self.adjustments, self.hd_enabled,
+                        report_hd_tile if self.hd_enabled else None
+                    )
+                    ok += 1
+                    self.progress.emit(
+                        int((i / total_photos) * 100), 100,
+                        f"Saved ({framing}): {src.name} → {target.name}"
+                    )
                 except Exception as exc:
-                    errors += 1; self.progress.emit(i, len(self.files), f"FAILED: {src.name}: {exc}")
+                    errors += 1
+                    self.progress.emit(
+                        int((i / total_photos) * 100), 100,
+                        f"FAILED: {src.name}: {exc}"
+                    )
             self.done.emit(ok, errors)
-        except Exception: self.failed.emit(traceback.format_exc())
+        except Exception:
+            self.failed.emit(traceback.format_exc())
 
 
 class AdjustmentDialog(QDialog):
@@ -1134,7 +1165,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No photos", "Choose one or more photos first.")
             return
         self.start.setEnabled(False)
-        self.progress.setMaximum(max(1, len(self.files)))
+        self.progress.setMaximum(100)
         self.progress.setValue(0)
         self.progress_percent.setText("0%")
         self.log.clear()
@@ -1170,12 +1201,14 @@ class MainWindow(QMainWindow):
         self.elapsed_label.setText(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
 
     def on_progress(self, current, total, message):
-        self.progress.setMaximum(max(1, total))
-        self.progress.setValue(current)
         percent = int((current / max(1, total)) * 100)
+        self.progress.setMaximum(100)
+        self.progress.setValue(max(0, min(100, percent)))
         self.progress_percent.setText(f"{percent}%")
-        self.status.setText(f"Processing {current} of {total}")
-        self.log.append(message)
+        self.status.setText(message)
+        # Keep the activity panel readable: log milestones, not every AI tile.
+        if message.startswith(("Saved ", "FAILED:", "Loading offline")):
+            self.log.append(message)
 
     def on_done(self, ok, errors):
         self.elapsed_timer.stop()
