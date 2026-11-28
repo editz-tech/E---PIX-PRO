@@ -932,9 +932,6 @@ class MainWindow(QMainWindow):
         ))
         self.preview_source_image = None
         self.preview_source_path = None
-        self.preview_hd_image = None
-        self.preview_hd_path = None
-        self.hd_preview_failed_path = None
         count = len(self.files)
         self.selection_summary.setText(f"{count} PHOTOS SELECTED")
         self.batch_label.setText(f"Total: {count} photos")
