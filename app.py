@@ -5,13 +5,12 @@ from pathlib import Path
 import cv2
 from portrait_alignment import straighten_portrait
 from shadow_matte import build_subject_alpha
-from online_hd_upscale import upscale_online
 import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageOps, ImageFilter, ImageChops, ImageEnhance
 from PySide6.QtCore import QObject, Signal, QThread, QTimer, Qt, QUrl, QSettings, QPoint
 from PySide6.QtGui import QPixmap, QDesktopServices, QIcon
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel, QFileDialog, QLineEdit, QProgressBar, QCheckBox, QTextEdit, QGroupBox, QMessageBox, QFrame, QSizePolicy, QDialog, QSlider, QScrollArea, QToolButton, QMenu, QInputDialog)
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel, QFileDialog, QLineEdit, QProgressBar, QCheckBox, QTextEdit, QGroupBox, QMessageBox, QFrame, QSizePolicy, QDialog, QSlider, QScrollArea, QToolButton, QMenu)
 
 APP_NAME = "E-PIX PRO"
 RATIO = 35 / 45
@@ -358,8 +357,7 @@ def apply_photo_adjustments(image, adjustments):
 
 
 
-def process_photo(source, destination, session, face_analyzer, adjustments=None,
-                  hd_enabled=False, hd_api_key=None, progress_callback=None):
+def process_photo(source, destination, session, face_analyzer, adjustments=None):
     with Image.open(source) as opened:
         original = ImageOps.exif_transpose(opened).convert("RGBA")
 
@@ -368,15 +366,9 @@ def process_photo(source, destination, session, face_analyzer, adjustments=None,
     # Skip optional per-photo lighting/tone normalization for a faster, neutral pipeline.
     # Use the post-straightening face position to centre the final portrait.
     result = passport_crop(cutout, face_box)
-    if hd_enabled:
-        result = upscale_online(result, hd_api_key, progress_callback=progress_callback)
-        # Online Topaz precision upscales 2x; matching DPI keeps 35 × 45 mm print size.
-        output_dpi = (DPI[0] * 2, DPI[1] * 2)
-        result = apply_photo_adjustments(result, adjustments or {})
-    else:
-        result = apply_photo_adjustments(result, adjustments or {})
-        result = result.filter(ImageFilter.UnsharpMask(radius=0.9, percent=105, threshold=3))
-        output_dpi = DPI
+    result = apply_photo_adjustments(result, adjustments or {})
+    result = result.filter(ImageFilter.UnsharpMask(radius=0.9, percent=105, threshold=3))
+    output_dpi = DPI
     destination.parent.mkdir(parents=True, exist_ok=True)
     suffix = destination.suffix.lower()
     if suffix in (".jpg", ".jpeg"):
@@ -401,12 +393,10 @@ class Worker(QObject):
     progress = Signal(int, int, str)
     done = Signal(int, int)
     failed = Signal(str)
-    def __init__(self, files, output, adjustments=None, hd_enabled=False, hd_api_key=None):
+    def __init__(self, files, output, adjustments=None):
         super().__init__()
         self.files, self.output = files, output
         self.adjustments = dict(adjustments or {})
-        self.hd_enabled = bool(hd_enabled)
-        self.hd_api_key = hd_api_key
     def run(self):
         try:
             model_dir = resource_path("models")
@@ -428,17 +418,8 @@ class Worker(QObject):
                     )
                     target = output_path_for(src, self.output)
 
-                    def report_hd_progress(step_percent, message, photo_index=i, photo_name=src.name):
-                        percent = int(((photo_index - 1 + (step_percent / 100.0)) / total_photos) * 100)
-                        self.progress.emit(
-                            percent, 100,
-                            f"Online HD {photo_index}/{len(self.files)} • {message} • {photo_name}"
-                        )
-
                     framing = process_photo(
-                        src, target, session, face_analyzer,
-                        self.adjustments, self.hd_enabled, self.hd_api_key,
-                        report_hd_progress if self.hd_enabled else None
+                        src, target, session, face_analyzer, self.adjustments
                     )
                     ok += 1
                     self.progress.emit(
@@ -454,28 +435,6 @@ class Worker(QObject):
             self.done.emit(ok, errors)
         except Exception:
             self.failed.emit(traceback.format_exc())
-
-
-class OnlineHDPreviewWorker(QObject):
-    progress = Signal(int, str)
-    done = Signal(object, str)
-    failed = Signal(str, str)
-
-    def __init__(self, image, api_key, source_path):
-        super().__init__()
-        self.image = image.copy()
-        self.api_key = api_key
-        self.source_path = str(source_path)
-
-    def run(self):
-        try:
-            enhanced = upscale_online(
-                self.image, self.api_key,
-                progress_callback=lambda percent, message: self.progress.emit(percent, message)
-            )
-            self.done.emit(enhanced, self.source_path)
-        except Exception as exc:
-            self.failed.emit(str(exc), self.source_path)
 
 
 class AdjustmentDialog(QDialog):
@@ -754,32 +713,6 @@ class MainWindow(QMainWindow):
         self.adjustments_dialog.finished.connect(lambda _result: self.adjust_button.setChecked(False))
         header.addWidget(self.adjust_button)
 
-        # Separate HD toggle: preview the enhancement and apply it to every output photo.
-        self.hd_button = QPushButton("HD OFF")
-        self.hd_button.setCheckable(True)
-        self.hd_button.setFixedSize(88, 58)
-        self.hd_button.setCursor(Qt.PointingHandCursor)
-        self.hd_button.setToolTip("Enable online Topaz AI precision upscaling (2x) for preview and every output photo")
-        self.hd_button.setStyleSheet("""
-            QPushButton {
-                background:#555555; color:#ffffff; border:1px solid #888888;
-                border-radius:29px; padding:8px 14px; font-size:16px; font-weight:800;
-            }
-            QPushButton:hover { border-color:#ffffff; background:#666666; }
-            QPushButton:checked { background:#176b42; color:#ffffff; border:2px solid #49d18b; }
-        """)
-        self.hd_button.toggled.connect(self.on_hd_toggled)
-        header.addWidget(self.hd_button)
-        self.hd_status_label = QLabel("HD OFF")
-        self.hd_status_label.setAlignment(Qt.AlignCenter)
-        self.hd_status_label.setMinimumWidth(150)
-        self.hd_status_label.setStyleSheet("color:#aaaaaa;font-size:9pt;font-weight:800;padding:5px 9px;border:1px solid #555;border-radius:8px;")
-        self.preview_hd_image = None
-        self.preview_hd_path = None
-        self.hd_api_key = None
-        self.hd_preview_thread = None
-        self.hd_preview_worker = None
-        self.hd_preview_failed_path = None
         page.addLayout(header)
 
         hero = QHBoxLayout()
@@ -803,7 +736,6 @@ class MainWindow(QMainWindow):
         preview_head.setObjectName("panelTitle")
         preview_heading.addWidget(preview_head)
         preview_heading.addStretch(1)
-        preview_heading.addWidget(self.hd_status_label)
         preview_layout.addLayout(preview_heading)
         self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")
         self.preview.setAlignment(Qt.AlignCenter)
@@ -1012,150 +944,6 @@ class MainWindow(QMainWindow):
             self.preview.setPixmap(QPixmap())
             self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
 
-    def get_online_hd_api_key(self):
-        """Read the fal.ai key from the process environment or Windows Credential Manager."""
-        environment_key = os.environ.get("FAL_KEY", "").strip()
-        if environment_key:
-            return environment_key
-        try:
-            import keyring
-            return (keyring.get_password("E-PIX PRO", "fal.ai") or "").strip()
-        except Exception:
-            return ""
-
-    def confirm_online_hd_cloud_consent(self):
-        """Ask before any selected photo is uploaded to the cloud."""
-        if self.settings.value("online_hd_cloud_consent", False, type=bool):
-            return True
-        answer = QMessageBox.question(
-            self, "Online HD photo privacy",
-            "Online HD sends the selected photo to fal.ai cloud storage and Topaz Labs "
-            "for processing. The provider may charge for each preview and output image. "
-            "Do not upload a photo unless you have permission. Continue?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
-        )
-        if answer != QMessageBox.Yes:
-            return False
-        self.settings.setValue("online_hd_cloud_consent", True)
-        self.settings.sync()
-        return True
-
-    def configure_online_hd(self):
-        """Securely store the user's own fal.ai API key."""
-        key, accepted = QInputDialog.getText(
-            self, "Configure Online HD",
-            "Enter your fal.ai API key. It will be stored in Windows Credential Manager.",
-            QLineEdit.Password
-        )
-        if not accepted or not key.strip():
-            return ""
-        try:
-            import keyring
-            keyring.set_password("E-PIX PRO", "fal.ai", key.strip())
-        except Exception as exc:
-            QMessageBox.warning(
-                self, "Secure key storage unavailable",
-                "The API key could not be saved securely. Set the FAL_KEY environment "
-                "variable in Windows and restart E-PIX PRO.\n\n" + str(exc)
-            )
-            return ""
-        return key.strip()
-
-    def on_hd_toggled(self, enabled):
-        if enabled:
-            self.hd_preview_failed_path = None
-            if not self.confirm_online_hd_cloud_consent():
-                api_key = ""
-            else:
-                api_key = self.get_online_hd_api_key()
-                if not api_key:
-                    api_key = self.configure_online_hd()
-            if not api_key:
-                self.hd_button.blockSignals(True)
-                self.hd_button.setChecked(False)
-                self.hd_button.blockSignals(False)
-                enabled = False
-            else:
-                self.hd_api_key = api_key
-
-        self.hd_button.setText("HD ON" if enabled else "HD OFF")
-        if enabled:
-            self.hd_status_label.setText("HD ON • ONLINE READY")
-            self.hd_status_label.setStyleSheet(
-                "color:#49d18b;font-size:9pt;font-weight:800;padding:5px 9px;"
-                "border:1px solid #268653;border-radius:8px;"
-            )
-            self.hd_button.setToolTip(
-                "HD ON: Online Topaz Low Resolution V2 precision upscaling, 2x output. "
-                "Face enhancement is disabled."
-            )
-        else:
-            self.hd_status_label.setText("HD OFF")
-            self.hd_status_label.setStyleSheet(
-                "color:#aaaaaa;font-size:9pt;font-weight:800;padding:5px 9px;"
-                "border:1px solid #555;border-radius:8px;"
-            )
-            self.hd_button.setToolTip("HD OFF: standard output processing.")
-        self.schedule_preview_update()
-
-    def start_online_hd_preview(self, source_path):
-        """Run cloud preview off the GUI thread; never freeze the dashboard."""
-        if self.hd_preview_thread is not None and self.hd_preview_thread.isRunning():
-            return
-        if self.preview_source_image is None or not self.hd_api_key:
-            return
-        preview_source = self.preview_source_image.copy()
-        preview_source.thumbnail((800, 800), Image.Resampling.LANCZOS)
-        self.hd_preview_thread = QThread(self)
-        self.hd_preview_worker = OnlineHDPreviewWorker(
-            preview_source, self.hd_api_key, source_path
-        )
-        self.hd_preview_worker.moveToThread(self.hd_preview_thread)
-        self.hd_preview_thread.started.connect(self.hd_preview_worker.run)
-        self.hd_preview_worker.progress.connect(self.on_hd_preview_progress)
-        self.hd_preview_worker.done.connect(self.on_hd_preview_done)
-        self.hd_preview_worker.failed.connect(self.on_hd_preview_failed)
-        self.hd_preview_worker.done.connect(self.hd_preview_thread.quit)
-        self.hd_preview_worker.failed.connect(self.hd_preview_thread.quit)
-        self.hd_preview_thread.finished.connect(self.on_hd_preview_thread_finished)
-        self.hd_preview_thread.finished.connect(self.hd_preview_worker.deleteLater)
-        self.hd_preview_thread.finished.connect(self.hd_preview_thread.deleteLater)
-        self.hd_preview_thread.start()
-
-    def on_hd_preview_progress(self, percent, message):
-        if self.hd_button.isChecked():
-            self.hd_status_label.setText(f"HD ON • CLOUD {percent}%")
-            self.status.setText(message)
-
-    def on_hd_preview_done(self, image, source_path):
-        self.preview_hd_image = image
-        self.preview_hd_path = Path(source_path)
-        if self.hd_button.isChecked():
-            self.hd_status_label.setText("HD ON • ONLINE READY")
-            self.hd_status_label.setStyleSheet(
-                "color:#49d18b;font-size:9pt;font-weight:800;padding:5px 9px;"
-                "border:1px solid #268653;border-radius:8px;"
-            )
-            if self.files and self.files[0] == self.preview_hd_path:
-                self.update_preview()
-
-    def on_hd_preview_failed(self, message, source_path):
-        self.hd_preview_failed_path = Path(source_path)
-        self.hd_status_label.setText("HD ON • ONLINE ERROR")
-        self.hd_status_label.setStyleSheet(
-            "color:#ff7777;font-size:9pt;font-weight:800;padding:5px 9px;"
-            "border:1px solid #aa4444;border-radius:8px;"
-        )
-        self.log.append("Online HD preview failed: " + message)
-
-    def on_hd_preview_thread_finished(self):
-        """If selection changed during a cloud request, start preview for the new photo."""
-        if not self.hd_button.isChecked() or not self.files:
-            return
-        current_path = self.files[0]
-        if self.preview_hd_path != current_path and self.hd_preview_failed_path != current_path:
-            self.update_preview()
-
     def schedule_preview_update(self):
         """Throttle preview rendering while keeping slider tracking responsive."""
         if self.files:
@@ -1187,21 +975,9 @@ class MainWindow(QMainWindow):
                 self.preview_source_image = source.copy()
                 self.preview_source_path = current_path
 
-            if self.hd_button.isChecked():
-                if self.preview_hd_path != current_path or self.preview_hd_image is None:
-                    if self.hd_preview_failed_path == current_path:
-                        self.hd_status_label.setText("HD ON • ONLINE ERROR")
-                    else:
-                        self.hd_status_label.setText("HD ON • CLOUD WAITING")
-                        self.start_online_hd_preview(current_path)
-                    image = self.preview_source_image.copy()
-                else:
-                    image = self.preview_hd_image.copy()
-                image = apply_photo_adjustments(image, self.adjustments_dialog.values())
-            else:
-                image = apply_photo_adjustments(
-                    self.preview_source_image.copy(), self.adjustments_dialog.values()
-                )
+            image = apply_photo_adjustments(
+                self.preview_source_image.copy(), self.adjustments_dialog.values()
+            )
             buffer = BytesIO()
             image.save(buffer, format="JPEG", quality=88)
             pix = QPixmap()
@@ -1215,12 +991,6 @@ class MainWindow(QMainWindow):
                 self.preview.setPixmap(QPixmap())
                 self.preview.setText("Preview unavailable")
         except Exception as exc:
-            if self.hd_button.isChecked():
-                self.hd_status_label.setText("HD ON • ONLINE ERROR")
-                self.hd_status_label.setStyleSheet(
-                    "color:#ff7777;font-size:9pt;font-weight:800;padding:5px 9px;"
-                    "border:1px solid #aa4444;border-radius:8px;"
-                )
             self.preview.setPixmap(QPixmap(str(self.files[0])).scaled(
                 self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
             ))
@@ -1280,7 +1050,7 @@ class MainWindow(QMainWindow):
     def show_about(self):
         QMessageBox.about(
             self, "About E-PIX PRO",
-            "E-PIX PRO\nPassport and ID photo studio with optional online Topaz HD upscaling.\n35 × 45 mm output."
+            "E-PIX PRO\nPassport and ID photo studio.\n35 × 45 mm output."
         )
 
     def start_processing(self):
@@ -1295,15 +1065,11 @@ class MainWindow(QMainWindow):
         self.processing_started = time.perf_counter()
         self.elapsed_label.setText("00:00:00")
         self.elapsed_timer.start()
-        hd_enabled = self.hd_button.isChecked()
-        self.status.setText(
-            "Starting online Topaz HD processing…" if hd_enabled else "Starting portrait processing…"
-        )
-        self.hd_button.setEnabled(False)
+        self.status.setText("Starting portrait processing…")
         self.thread = QThread()
         self.worker = Worker(
             self.files, Path(self.output.text()).expanduser(),
-            self.adjustments_dialog.values(), hd_enabled, self.hd_api_key
+            self.adjustments_dialog.values()
         )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
@@ -1337,7 +1103,6 @@ class MainWindow(QMainWindow):
         self.elapsed_timer.stop()
         self.update_elapsed_time()
         self.start.setEnabled(True)
-        self.hd_button.setEnabled(True)
         self.status.setText(f"Finished • {ok} successful • {errors} failed")
         self.log.append(f"Finished: {ok} successful, {errors} failed.")
         self.batch_label.setText(f"Completed: {ok} photos • Failed: {errors}")
@@ -1346,12 +1111,11 @@ class MainWindow(QMainWindow):
         self.elapsed_timer.stop()
         self.update_elapsed_time()
         self.start.setEnabled(True)
-        self.hd_button.setEnabled(True)
         self.status.setText("Processing could not start.")
         self.log.append(message)
         QMessageBox.critical(
             self, "Processing error",
-            "Photo processing could not start. Check the activity log and your internet/API settings."
+            "Photo processing could not start. Check the activity log for details."
         )
 
 if __name__ == "__main__":
