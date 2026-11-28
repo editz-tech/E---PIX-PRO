@@ -684,9 +684,10 @@ class MainWindow(QMainWindow):
         self.preview_source_image = None
         self.preview_source_path = None
         self.preview_timer = QTimer(self)
-        self.preview_timer.setSingleShot(True)
+        self.preview_timer.setSingleShot(False)
         self.preview_timer.setInterval(30)
-        self.preview_timer.timeout.connect(self.update_preview)
+        self.preview_dirty = False
+        self.preview_timer.timeout.connect(self.render_pending_preview)
         self.adjustments_dialog.adjustmentsChanged.connect(self.schedule_preview_update)
         self.adjust_button.toggled.connect(self.toggle_adjustments)
         self.adjustments_dialog.finished.connect(lambda _result: self.adjust_button.setChecked(False))
@@ -900,6 +901,7 @@ class MainWindow(QMainWindow):
 
     def set_files(self, files):
         self.preview_timer.stop()
+        self.preview_dirty = False
         self.files = list(dict.fromkeys(
             Path(f) for f in files
             if Path(f).suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
@@ -916,9 +918,18 @@ class MainWindow(QMainWindow):
             self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
 
     def schedule_preview_update(self):
-        """Debounce expensive image work so the slider thumb tracks the mouse smoothly."""
+        """Throttle preview rendering while keeping slider tracking responsive."""
         if self.files:
-            self.preview_timer.start()
+            self.preview_dirty = True
+            if not self.preview_timer.isActive():
+                self.preview_timer.start()
+
+    def render_pending_preview(self):
+        if self.preview_dirty:
+            self.preview_dirty = False
+            self.update_preview()
+        else:
+            self.preview_timer.stop()
 
     def update_preview(self):
         """Render a cached, downscaled preview of the first photo in the selected batch."""
