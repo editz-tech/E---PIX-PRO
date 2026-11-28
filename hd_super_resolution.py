@@ -40,12 +40,10 @@ class RealESRGANUpscaler:
     def _starts(length: int, tile_size: int, overlap: int) -> list[int]:
         if length <= tile_size:
             return [0]
+        # Fixed stride preserves the intended overlap; the final tile may be
+        # shorter instead of being shifted backwards and heavily overlapping.
         step = tile_size - overlap
-        starts = list(range(0, max(1, length - tile_size + 1), step))
-        final_start = length - tile_size
-        if starts[-1] != final_start:
-            starts.append(final_start)
-        return starts
+        return list(range(0, length, step))
 
     @staticmethod
     def _axis_weight(length: int, feather: int, fade_start: bool, fade_end: bool) -> np.ndarray:
