@@ -10,6 +10,7 @@ on:
       - "assets/**"
       - "portrait_alignment.py"
       - "shadow_matte.py"
+      - "hd_super_resolution.py"
       - "ai_portrait.py"
       - "E-Pix.spec"
       - "requirements.txt"
@@ -58,6 +59,13 @@ jobs:
       - name: Download offline AI model
         run: python scripts/download_model.py
 
+      - name: Download and verify offline Real-ESRGAN HD model
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python scripts/download_hd_model.py
+          if ($LASTEXITCODE -ne 0) { throw "Real-ESRGAN HD model download or SHA-256 verification failed." }
+
       - name: Confirm source AI model before packaging
         shell: pwsh
         run: |
@@ -70,7 +78,11 @@ jobs:
           if ($model.Length -lt 50000000) {
             throw "U2Net model is unexpectedly small ($($model.Length) bytes)."
           }
-          Write-Host "Source model verified: $($model.Length) bytes"
+          $hdModel = Join-Path $PWD "models\realesrgan_x4plus.onnx"
+          if (-not (Test-Path $hdModel -PathType Leaf)) { throw "Real-ESRGAN HD model is missing." }
+          if ((Get-Item $hdModel).Length -lt 60000000) { throw "Real-ESRGAN HD model is unexpectedly small." }
+          Write-Host "Source U2Net model verified: $($model.Length) bytes"
+          Write-Host "Source Real-ESRGAN model verified: $((Get-Item $hdModel).Length) bytes"
 
       - name: Prepare mascot icon for Windows executable
         shell: pwsh
@@ -92,6 +104,7 @@ jobs:
           $exePath = Join-Path $appPath "E-PIX PRO.exe"
           # PyInstaller 6 places bundled data under _internal by default.
           $modelPath = Join-Path $appPath "_internal\models\u2net.onnx"
+          $hdModelPath = Join-Path $appPath "_internal\models\realesrgan_x4plus.onnx"
 
           if (-not (Test-Path $exePath -PathType Leaf)) {
             throw "Expected application executable is missing: $exePath"
@@ -103,6 +116,8 @@ jobs:
           if ((Get-Item $modelPath).Length -lt 50000000) {
             throw "Bundled U2Net model is unexpectedly small."
           }
+          if (-not (Test-Path $hdModelPath -PathType Leaf)) { throw "Bundled Real-ESRGAN HD model is missing." }
+          if ((Get-Item $hdModelPath).Length -lt 60000000) { throw "Bundled Real-ESRGAN HD model is unexpectedly small." }
 
           @"
           E-PIX PRO portable build
@@ -125,7 +140,10 @@ jobs:
             throw "The portable ZIP does not contain the expected EXE."
           }
           if (-not (Test-Path (Join-Path $verifyDir "E-PIX PRO\_internal\models\u2net.onnx"))) {
-            throw "The portable ZIP does not contain the offline AI model in PyInstaller's _internal folder."
+            throw "The portable ZIP does not contain the offline U2Net model in PyInstaller's _internal folder."
+          }
+          if (-not (Test-Path (Join-Path $verifyDir "E-PIX PRO\_internal\models\realesrgan_x4plus.onnx"))) {
+            throw "The portable ZIP does not contain the Real-ESRGAN HD model in PyInstaller's _internal folder."
           }
 
       - name: Scan build folder and ZIP with Microsoft Defender
