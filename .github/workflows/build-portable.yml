@@ -127,7 +127,6 @@ jobs:
           if (-not (Test-Path (Join-Path $verifyDir "E-PIX PRO\_internal\models\u2net.onnx"))) {
             throw "The portable ZIP does not contain the offline U2Net model in PyInstaller's _internal folder."
           }
-          }
 
       - name: Scan build folder and ZIP with Microsoft Defender
         shell: pwsh
