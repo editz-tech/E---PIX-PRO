@@ -60,8 +60,8 @@ class RealESRGANUpscaler:
             )
         return weight
 
-    def upscale(self, image: Image.Image) -> Image.Image:
-        """Enhance an RGB photo in overlapping tiles to bound inference memory."""
+    def upscale(self, image: Image.Image, progress_callback=None) -> Image.Image:
+        """Enhance an RGB photo in overlapping tiles and report live tile progress."""
         source = np.asarray(image.convert("RGB"), dtype=np.uint8)
         height, width = source.shape[:2]
         scale = self.SCALE
@@ -75,6 +75,8 @@ class RealESRGANUpscaler:
 
         y_starts = self._starts(height, tile_size, overlap)
         x_starts = self._starts(width, tile_size, overlap)
+        total_tiles = len(y_starts) * len(x_starts)
+        completed_tiles = 0
         for y0 in y_starts:
             y1 = min(height, y0 + tile_size)
             for x0 in x_starts:
@@ -106,6 +108,9 @@ class RealESRGANUpscaler:
                 oy1, ox1 = y1 * scale, x1 * scale
                 accumulated[oy0:oy1, ox0:ox1] += predicted * blend[:, :, None]
                 weights[oy0:oy1, ox0:ox1] += blend
+                completed_tiles += 1
+                if progress_callback is not None:
+                    progress_callback(completed_tiles, total_tiles)
 
         if np.any(weights <= 0):
             raise RuntimeError("Real-ESRGAN tiling left unprocessed image pixels.")
