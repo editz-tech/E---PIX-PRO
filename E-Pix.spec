@@ -1,5 +1,5 @@
 from PyInstaller.utils.hooks import collect_all
-datas = [("models/u2net.onnx", "models"), ("assets/epix_logo.png.b64", "assets"), ("assets/epix_icon.png.b64", "assets")]
+datas = [("models/u2net.onnx", "models"), ("models/realesrgan_x4plus.onnx", "models"), ("assets/epix_logo.png.b64", "assets"), ("assets/epix_icon.png.b64", "assets")]
 binaries = []
 hiddenimports = []
 for package in ("onnxruntime", "PIL", "numpy", "cv2", "mediapipe"):
