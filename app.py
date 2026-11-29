@@ -749,7 +749,8 @@ class MainWindow(QMainWindow):
         preview_heading.addWidget(preview_head)
         preview_heading.addStretch(1)
         preview_layout.addLayout(preview_heading)
-        self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")
+        self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(220, 250)
         self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.preview.setObjectName("photoPreview")
@@ -1023,7 +1024,7 @@ class MainWindow(QMainWindow):
             self.preview_source_image = None
             self.preview_source_path = None
             self.preview.setPixmap(QPixmap())
-            self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
+            self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
             self.log.clear()
             self.progress.setMaximum(100)
             self.progress.setValue(0)
@@ -1038,7 +1039,7 @@ class MainWindow(QMainWindow):
         self.preview_source_image = None
         self.preview_source_path = None
         self.preview.setPixmap(QPixmap())
-        self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
+        self.preview.setText("Choose photos to preview\n\n35 × 45 mm ID format")
         self.log.clear()
         self.progress.setMaximum(100)
         self.progress.setValue(0)
