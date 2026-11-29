@@ -726,6 +726,7 @@ class MainWindow(QMainWindow):
         self.adjust_button.toggled.connect(self.toggle_adjustments)
         self.adjustments_dialog.finished.connect(lambda _result: self.adjust_button.setChecked(False))
         header.addWidget(self.adjust_button)
+        header.addSpacing(14)  # Nudge the sun control slightly left from the window edge.
 
         page.addLayout(header)
 
