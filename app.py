@@ -247,8 +247,8 @@ def passport_crop(subject_rgba, face_box=None):
         foreground_rows = np.count_nonzero(alpha > 48, axis=1)
         min_row_pixels = max(4, int(round(src_w * 0.0045)))
         visible_rows = np.flatnonzero(foreground_rows >= min_row_pixels)
-        if visible_rows.size:            hair_top = float(visible_rows[0])
-            top = hair_top - (TOP_WHITE_MARGIN * crop_h)
+        if visible_rows.size:
+            hair_top = float(visible_rows[0])            top = hair_top - (TOP_WHITE_MARGIN * crop_h)
         else:
             # Conservative fallback if the foreground mask is empty.
             top = float(fy) - (0.45 * fh)
@@ -497,8 +497,7 @@ class AdjustmentDialog(QDialog):
         outer.addLayout(preset_grid)
 
         scroll = QScrollArea()        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        body = QWidget()
+        scroll.setFrameShape(QFrame.NoFrame)        body = QWidget()
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(13)
@@ -747,8 +746,7 @@ class MainWindow(QMainWindow):
         preview_head.setObjectName("panelTitle")
         preview_heading.addWidget(preview_head)        preview_heading.addStretch(1)
         preview_layout.addLayout(preview_heading)
-        self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")
-        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")        self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(220, 250)
         self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.preview.setObjectName("photoPreview")
@@ -997,8 +995,7 @@ class MainWindow(QMainWindow):
             if not pix.isNull():                self.preview.setPixmap(pix.scaled(
                     self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
                 ))
-                self.preview.setText("")
-            else:
+                self.preview.setText("")            else:
                 self.preview.setPixmap(QPixmap())
                 self.preview.setText("Preview unavailable")
         except Exception as exc:
