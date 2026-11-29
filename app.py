@@ -248,8 +248,7 @@ def passport_crop(subject_rgba, face_box=None):
         min_row_pixels = max(4, int(round(src_w * 0.0045)))
         visible_rows = np.flatnonzero(foreground_rows >= min_row_pixels)
         if visible_rows.size:
-            hair_top = float(visible_rows[0])
-            top = hair_top - (TOP_WHITE_MARGIN * crop_h)
+            hair_top = float(visible_rows[0])            top = hair_top - (TOP_WHITE_MARGIN * crop_h)
         else:
             # Conservative fallback if the foreground mask is empty.
             top = float(fy) - (0.45 * fh)
@@ -497,10 +496,8 @@ class AdjustmentDialog(QDialog):
             preset_grid.addWidget(preset, slot // 2, slot % 2)
         outer.addLayout(preset_grid)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        body = QWidget()
+        scroll = QScrollArea()        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)        body = QWidget()
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(13)
@@ -700,7 +697,7 @@ class MainWindow(QMainWindow):
         header.addStretch(1)
 
         # Sun-only icon control opens the photo-wide light and color tools.
-        self.adjust_button = QPushButton("☀")
+        self.adjust_button = QPushButton("☼")
         self.adjust_button.setCheckable(True)
         self.adjust_button.setFixedSize(58, 58)
         self.adjust_button.setCursor(Qt.PointingHandCursor)
@@ -747,11 +744,9 @@ class MainWindow(QMainWindow):
         preview_heading = QHBoxLayout()
         preview_head = QLabel("PHOTO PREVIEW")
         preview_head.setObjectName("panelTitle")
-        preview_heading.addWidget(preview_head)
-        preview_heading.addStretch(1)
+        preview_heading.addWidget(preview_head)        preview_heading.addStretch(1)
         preview_layout.addLayout(preview_heading)
-        self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")
-        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")        self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(220, 250)
         self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.preview.setObjectName("photoPreview")
