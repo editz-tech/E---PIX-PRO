@@ -247,8 +247,7 @@ def passport_crop(subject_rgba, face_box=None):
         foreground_rows = np.count_nonzero(alpha > 48, axis=1)
         min_row_pixels = max(4, int(round(src_w * 0.0045)))
         visible_rows = np.flatnonzero(foreground_rows >= min_row_pixels)
-        if visible_rows.size:
-            hair_top = float(visible_rows[0])
+        if visible_rows.size:            hair_top = float(visible_rows[0])
             top = hair_top - (TOP_WHITE_MARGIN * crop_h)
         else:
             # Conservative fallback if the foreground mask is empty.
@@ -497,8 +496,7 @@ class AdjustmentDialog(QDialog):
             preset_grid.addWidget(preset, slot // 2, slot % 2)
         outer.addLayout(preset_grid)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
+        scroll = QScrollArea()        scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         body = QWidget()
         layout = QVBoxLayout(body)
@@ -699,19 +697,19 @@ class MainWindow(QMainWindow):
         header.addWidget(self.logo_label)
         header.addStretch(1)
 
-        # Single sun/moon control opens the photo-wide light and color tools.
-        self.adjust_button = QPushButton("☼     ☾")
+        # Sun-only icon control opens the photo-wide light and color tools.
+        self.adjust_button = QPushButton("☼")
         self.adjust_button.setCheckable(True)
-        self.adjust_button.setFixedSize(164, 58)
+        self.adjust_button.setFixedSize(58, 58)
         self.adjust_button.setCursor(Qt.PointingHandCursor)
         self.adjust_button.setToolTip("Open photo light and color adjustments")
         self.adjust_button.setStyleSheet("""
             QPushButton {
-                background:#eeeeee; color:#171717; border:1px solid #aaaaaa;
-                border-radius:29px; padding:8px 18px; font-size:20px; font-weight:700;
+                background:#000000; color:#ffffff; border:1px solid #777777;
+                border-radius:29px; padding:8px; font-size:26px; font-weight:700;
             }
-            QPushButton:hover { border-color:#ffffff; background:#ffffff; }
-            QPushButton:checked { background:#343434; color:#ffffff; border-color:#777777; }
+            QPushButton:hover { border-color:#ffffff; background:#171717; }
+            QPushButton:checked { background:#000000; color:#ffffff; border-color:#ffffff; }
         """)
         self.adjustments_dialog = AdjustmentDialog(self, self.settings)
         self.preview_source_image = None
@@ -747,8 +745,7 @@ class MainWindow(QMainWindow):
         preview_heading = QHBoxLayout()
         preview_head = QLabel("PHOTO PREVIEW")
         preview_head.setObjectName("panelTitle")
-        preview_heading.addWidget(preview_head)
-        preview_heading.addStretch(1)
+        preview_heading.addWidget(preview_head)        preview_heading.addStretch(1)
         preview_layout.addLayout(preview_heading)
         self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")
         self.preview.setAlignment(Qt.AlignCenter)
@@ -997,8 +994,7 @@ class MainWindow(QMainWindow):
             image.save(buffer, format="JPEG", quality=88)
             pix = QPixmap()
             pix.loadFromData(buffer.getvalue(), "JPEG")
-            if not pix.isNull():
-                self.preview.setPixmap(pix.scaled(
+            if not pix.isNull():                self.preview.setPixmap(pix.scaled(
                     self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
                 ))
                 self.preview.setText("")
