@@ -813,7 +813,7 @@ class MainWindow(QMainWindow):
         self.preserve.setEnabled(False)
         actions_grid.addWidget(self.preserve, 2, 1, alignment=Qt.AlignLeft)
         clear_button = QPushButton("CLEAR DASHBOARD")
-        clear_button.clicked.connect(self.clear_selection)
+        clear_button.clicked.connect(self.clear_dashboard)
         clear_button.setMinimumHeight(52)
         actions_layout.addWidget(clear_button)
         content.addWidget(actions_card, 5)
@@ -1011,6 +1011,43 @@ class MainWindow(QMainWindow):
             ))
             self.preview.setText("")
             self.log.append(f"Adjustment preview unavailable: {exc}")
+
+    def clear_dashboard(self):
+        """Remove every selected source photo from the dashboard after processing."""
+        if self.thread is not None and self.thread.isRunning():
+            QMessageBox.information(
+                self, "Processing in progress",
+                "Wait until processing finishes, then click CLEAR DASHBOARD."
+            )
+            return
+
+        # Empty the source-photo collection and release every cached preview.
+        self.preview_timer.stop()
+        self.preview_dirty = False
+        self.files.clear()
+        self.preview_source_image = None
+        self.preview_source_path = None
+
+        # Explicitly clear the displayed image, not just the selection counter.
+        self.preview.clear()
+        self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
+        self.preview.update()
+
+        self.log.clear()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress_percent.setText("0%")
+        self.status.setText("Ready to process")
+        self.elapsed_timer.stop()
+        self.processing_started = None
+        self.elapsed_label.setText("00:00:00")
+        self.batch_label.setText("Total: 0 photos")
+        self.selection_summary.setText("0 PHOTOS SELECTED")
+        self.start.setEnabled(True)
+        self.pause_button.setEnabled(False)
+        self.pause_button.setText("Ⅱ  PAUSE")
+        self.is_paused = False
+        self.clear_when_stopped = False
 
     def clear_selection(self):
         if self.thread is not None and self.thread.isRunning():
