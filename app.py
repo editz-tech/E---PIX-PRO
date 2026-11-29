@@ -496,8 +496,10 @@ class AdjustmentDialog(QDialog):
             preset_grid.addWidget(preset, slot // 2, slot % 2)
         outer.addLayout(preset_grid)
 
-        scroll = QScrollArea()        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)        body = QWidget()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(13)
@@ -744,7 +746,8 @@ class MainWindow(QMainWindow):
         preview_heading = QHBoxLayout()
         preview_head = QLabel("PHOTO PREVIEW")
         preview_head.setObjectName("panelTitle")
-        preview_heading.addWidget(preview_head)        preview_heading.addStretch(1)
+        preview_heading.addWidget(preview_head)
+        preview_heading.addStretch(1)
         preview_layout.addLayout(preview_heading)
         self.preview = QLabel("Choose photos to preview\n\n35 × 45 mm ID format")        self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(220, 250)
@@ -807,7 +810,7 @@ class MainWindow(QMainWindow):
         self.preserve.setChecked(True)
         self.preserve.setEnabled(False)
         actions_grid.addWidget(self.preserve, 2, 1, alignment=Qt.AlignLeft)
-        clear_button = QPushButton("Clear Selection")
+        clear_button = QPushButton("CLEAR DASHBOARD")
         clear_button.clicked.connect(self.clear_selection)
         clear_button.setMinimumHeight(52)
         actions_layout.addWidget(clear_button)
@@ -992,10 +995,12 @@ class MainWindow(QMainWindow):
             image.save(buffer, format="JPEG", quality=88)
             pix = QPixmap()
             pix.loadFromData(buffer.getvalue(), "JPEG")
-            if not pix.isNull():                self.preview.setPixmap(pix.scaled(
+            if not pix.isNull():
+                self.preview.setPixmap(pix.scaled(
                     self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
                 ))
-                self.preview.setText("")            else:
+                self.preview.setText("")
+            else:
                 self.preview.setPixmap(QPixmap())
                 self.preview.setText("Preview unavailable")
         except Exception as exc:
@@ -1015,7 +1020,12 @@ class MainWindow(QMainWindow):
             self.start.setEnabled(False)
             self.status.setText("Stopping process and clearing dashboard…")
             self.set_files([])
+            self.preview_source_image = None
+            self.preview_source_path = None
+            self.preview.setPixmap(QPixmap())
+            self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
             self.log.clear()
+            self.progress.setMaximum(100)
             self.progress.setValue(0)
             self.progress_percent.setText("0%")
             self.selection_summary.setText("0 PHOTOS SELECTED")
@@ -1025,10 +1035,13 @@ class MainWindow(QMainWindow):
             self.elapsed_label.setText("00:00:00")
             return
         self.set_files([])
+        self.preview_source_image = None
+        self.preview_source_path = None
+        self.preview.setPixmap(QPixmap())
+        self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
         self.log.clear()
-        self.progress.setValue(0)
-        self.progress_percent.setText("0%")
         self.progress.setMaximum(100)
+        self.progress.setValue(0)
         self.progress_percent.setText("0%")
         self.status.setText("Ready to process")
         self.elapsed_timer.stop()
@@ -1038,6 +1051,8 @@ class MainWindow(QMainWindow):
         self.selection_summary.setText("0 PHOTOS SELECTED")
         self.pause_button.setEnabled(False)
         self.pause_button.setText("Ⅱ  PAUSE")
+        self.is_paused = False
+        self.clear_when_stopped = False
 
     def choose_single(self):
         f, _ = QFileDialog.getOpenFileName(
