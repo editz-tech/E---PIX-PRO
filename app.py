@@ -659,6 +659,7 @@ class MainWindow(QMainWindow):
         self.cancel_event = None
         self.is_paused = False
         self.clear_when_stopped = False
+        self.processing_active = False
 
         root = QWidget()
         root.setObjectName("root")
@@ -1014,24 +1015,24 @@ class MainWindow(QMainWindow):
 
     def clear_dashboard(self):
         """Remove every selected source photo from the dashboard after processing."""
-        if self.thread is not None and self.thread.isRunning():
+        if self.processing_active:
             QMessageBox.information(
                 self, "Processing in progress",
                 "Wait until processing finishes, then click CLEAR DASHBOARD."
             )
             return
 
-        # Empty the source-photo collection and release every cached preview.
+        # Use the same selection-reset path as choosing an empty batch.
         self.preview_timer.stop()
         self.preview_dirty = False
-        self.files.clear()
+        self.set_files([])
+        self.files = []
         self.preview_source_image = None
         self.preview_source_path = None
-
-        # Explicitly clear the displayed image, not just the selection counter.
         self.preview.clear()
+        self.preview.setPixmap(QPixmap())
         self.preview.setText("Choose photos to preview\\n\\n35 × 45 mm ID format")
-        self.preview.update()
+        self.preview.repaint()
 
         self.log.clear()
         self.progress.setRange(0, 100)
@@ -1161,6 +1162,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No photos", "Choose one or more photos first.")
             return
         self.start.setEnabled(False)
+        self.processing_active = True
         self.pause_event = threading.Event()
         self.pause_event.set()
         self.cancel_event = threading.Event()
@@ -1210,6 +1212,7 @@ class MainWindow(QMainWindow):
             self.log.append(message)
 
     def on_done(self, ok, errors):
+        self.processing_active = False
         self.elapsed_timer.stop()
         if self.clear_when_stopped:
             self.start.setEnabled(True)
@@ -1235,6 +1238,7 @@ class MainWindow(QMainWindow):
         self.batch_label.setText(f"Completed: {ok} photos • Failed: {errors}")
 
     def on_failed(self, message):
+        self.processing_active = False
         self.elapsed_timer.stop()
         if self.clear_when_stopped:
             self.start.setEnabled(True)
