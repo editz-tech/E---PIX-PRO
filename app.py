@@ -697,7 +697,7 @@ class MainWindow(QMainWindow):
         header.addStretch(1)
 
         # Sun-only icon control opens the photo-wide light and color tools.
-        self.adjust_button = QPushButton("☼")
+        self.adjust_button = QPushButton("☀")
         self.adjust_button.setCheckable(True)
         self.adjust_button.setFixedSize(58, 58)
         self.adjust_button.setCursor(Qt.PointingHandCursor)
