@@ -248,7 +248,8 @@ def passport_crop(subject_rgba, face_box=None):
         min_row_pixels = max(4, int(round(src_w * 0.0045)))
         visible_rows = np.flatnonzero(foreground_rows >= min_row_pixels)
         if visible_rows.size:
-            hair_top = float(visible_rows[0])            top = hair_top - (TOP_WHITE_MARGIN * crop_h)
+            hair_top = float(visible_rows[0])
+            top = hair_top - (TOP_WHITE_MARGIN * crop_h)
         else:
             # Conservative fallback if the foreground mask is empty.
             top = float(fy) - (0.45 * fh)
