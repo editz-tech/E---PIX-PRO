@@ -635,6 +635,43 @@ class AdjustmentDialog(QDialog):
         self.set_values({key: 0 for key, _glyph, _caption in self.CONTROL_SPECS})
 
 
+class SecretSealDialog(QDialog):
+    """Hidden creator seal shown from the tiny camera in the brand logo."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint)
+        self.setObjectName("secretSealPopup")
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.setStyleSheet("QDialog#secretSealPopup { background:#000000; border:0; }")
+
+        seal_path = resource_path("assets/secret_seal.png.b64")
+        seal_bytes = base64.b64decode(seal_path.read_text(encoding="ascii").strip())
+        seal_pixmap = QPixmap()
+        if not seal_pixmap.loadFromData(seal_bytes, "PNG"):
+            raise ValueError("The supplied E-PIX PRO secret seal could not be loaded")
+
+        # Show only the user's supplied seal, preserving its full square-ish
+        # composition and avoiding any generated, redrawn, or substitute art.
+        display = seal_pixmap.scaled(
+            560, 554, Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
+        image = QLabel(self)
+        image.setPixmap(display)
+        image.setAlignment(Qt.AlignCenter)
+        image.setStyleSheet("background:#000000;border:0;")
+        image.setFixedSize(display.size())
+        self.setFixedSize(display.size())
+
+    def show_centered(self):
+        if self.parentWidget() is not None:
+            parent = self.parentWidget()
+            center = parent.mapToGlobal(parent.rect().center())
+            self.move(center.x() - self.width() // 2,
+                      center.y() - self.height() // 2)
+        self.show()
+
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -697,6 +734,20 @@ class MainWindow(QMainWindow):
                 "letter-spacing:2px;color:#ffffff;"
             )
             self.logo_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        # Invisible Easter-egg hit target placed over the tiny camera in
+        # the supplied E-PIX PRO logo. It does not alter the visible branding.
+        self.secret_camera_button = QPushButton("", self.logo_label)
+        self.secret_camera_button.setGeometry(374, 97, 52, 48)
+        self.secret_camera_button.setCursor(Qt.PointingHandCursor)
+        self.secret_camera_button.setFocusPolicy(Qt.NoFocus)
+        self.secret_camera_button.setToolTip("")
+        self.secret_camera_button.setStyleSheet(
+            "QPushButton { background:transparent; border:0; padding:0; }"
+            "QPushButton:hover { background:transparent; border:0; }"
+            "QPushButton:pressed { background:transparent; border:0; }"
+        )
+        self.secret_camera_button.clicked.connect(self.show_secret_seal)
+        self.secret_camera_button.raise_()
         header.addWidget(self.logo_label)
         header.addStretch(1)
 
@@ -1193,6 +1244,15 @@ class MainWindow(QMainWindow):
         self.worker.failed.connect(self.thread.quit)
         self.thread.finished.connect(self.thread.deleteLater)
         self.thread.start()
+
+
+    def show_secret_seal(self):
+        try:
+            popup = SecretSealDialog(self)
+            self._secret_seal_popup = popup
+            popup.show_centered()
+        except Exception as seal_error:
+            print(f"Warning: E-PIX PRO secret seal could not be opened: {seal_error}")
 
     def update_elapsed_time(self):
         if self.processing_started is None:
