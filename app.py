@@ -3,7 +3,7 @@ import os, sys, traceback, time, base64, json, threading
 from io import BytesIO
 from pathlib import Path
 import cv2
-from portrait_alignment import straighten_portrait
+from portrait_alignment import straighten_portrait, face_guided_crop_box
 from shadow_matte import build_subject_alpha
 import numpy as np
 import onnxruntime as ort
@@ -231,37 +231,10 @@ def passport_crop(subject_rgba, face_box=None):
         fh = max(1.0, float(fh))
         face_cx = float(fx) + float(fw) / 2.0
 
-        # Match the approved reference framing consistently across batch jobs:
-        # a larger, clearly readable head; visible hairline/headroom; balanced
-        # side space around the head; and shoulders/upper chest retained below.
-        # The prior 0.34 value made faces noticeably too small in the final frame.
-        FACE_HEIGHT_TARGET = 0.45
-        TOP_WHITE_MARGIN = 0.025
-        crop_h = fh / FACE_HEIGHT_TARGET
-        crop_w = crop_h * target_ratio
-        left = face_cx - crop_w / 2.0
-
-        # Detect thin flyaway hair as well as the dense hair mass. The old
-        # row threshold ignored sparse crown strands and clipped the top margin.
-        alpha = np.asarray(rgba.getchannel("A"), dtype=np.uint8)
-        foreground_rows = np.count_nonzero(alpha > 48, axis=1)
-        min_row_pixels = max(4, int(round(src_w * 0.0045)))
-        visible_rows = np.flatnonzero(foreground_rows >= min_row_pixels)
-        if visible_rows.size:
-            hair_top = float(visible_rows[0])
-            top = hair_top - (TOP_WHITE_MARGIN * crop_h)
-        else:
-            # Conservative fallback if the foreground mask is empty.
-            top = float(fy) - (0.45 * fh)
-        # Use the last substantial foreground row as the lower boundary.
-        # This removes both out-of-bounds transparent padding and an existing
-        # blank white strip at the bottom of the source cutout.
-        content_bottom = float(visible_rows[-1] + 1) if visible_rows.size else float(src_h)
-        top = min(top, content_bottom - crop_h)
-        crop_box = (
-            int(round(left)), int(round(top)),
-            int(round(left + crop_w)), int(round(top + crop_h))
-        )
+        # Derive the crop from both facial scale and the full visible subject.
+        # This prevents a face-only crop from enlarging the head excessively or
+        # cutting off the shirt/upper torso at the bottom of the 35:45 frame.
+        crop_box = face_guided_crop_box(rgba, face_box, target_ratio)
         rgba = rgba.crop(crop_box)
     else:
         # Landmark fallback: use the AI foreground mask to remove excess
