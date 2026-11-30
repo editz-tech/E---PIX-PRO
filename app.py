@@ -644,10 +644,10 @@ class SecretSealDialog(QDialog):
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.setStyleSheet("QDialog#secretSealPopup { background:#000000; border:0; }")
 
-        seal_path = resource_path("assets/secret_seal.jpg.b64")
+        seal_path = resource_path("assets/secret_seal.png.b64")
         seal_bytes = base64.b64decode(seal_path.read_text(encoding="ascii").strip())
         seal_pixmap = QPixmap()
-        if not seal_pixmap.loadFromData(seal_bytes, "JPG"):
+        if not seal_pixmap.loadFromData(seal_bytes, "PNG"):
             raise ValueError("The supplied E-PIX PRO secret seal could not be loaded")
 
         # Show only the user's supplied seal, preserving its full square-ish
