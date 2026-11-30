@@ -153,3 +153,48 @@ def straighten_portrait(image: Image.Image, analyzer):
             _normalized_line_angle(*final_points) if final_points is not None else None
         )
     return image, face_box, applied_roll, final_shoulder_angle
+
+
+def face_guided_crop_box(rgba: Image.Image, face_box, target_ratio: float,
+                         face_height_target: float = 0.40,
+                         top_margin: float = 0.04):
+    """Return a 35:45 crop that balances face scale with visible hair-to-torso span.
+
+    The crop is sized from the face, then expanded when needed to retain the
+    visible subject down through the shoulders/upper chest. This avoids the
+    oversized-head framing produced when crop height is based on face height
+    alone. The crop's bottom is anchored to the last substantial foreground
+    row, so it does not create an artificial white strip below the shirt.
+    """
+    width, height = rgba.size
+    fx, fy, fw, fh = face_box
+    fh = max(1.0, float(fh))
+    face_cx = float(fx) + float(fw) / 2.0
+
+    alpha = np.asarray(rgba.convert("RGBA").getchannel("A"), dtype=np.uint8)
+    foreground_rows = np.count_nonzero(alpha > 48, axis=1)
+    min_row_pixels = max(4, int(round(width * 0.0045)))
+    visible_rows = np.flatnonzero(foreground_rows >= min_row_pixels)
+
+    if visible_rows.size:
+        hair_top = float(visible_rows[0])
+        content_bottom = float(visible_rows[-1] + 1)
+    else:
+        hair_top = max(0.0, float(fy) - 0.45 * fh)
+        content_bottom = float(height)
+
+    face_based_height = fh / max(0.1, float(face_height_target))
+    subject_span = max(1.0, content_bottom - hair_top)
+    subject_based_height = subject_span / max(0.5, 1.0 - float(top_margin))
+    crop_h = max(face_based_height, subject_based_height)
+    crop_w = crop_h * float(target_ratio)
+
+    top = hair_top - float(top_margin) * crop_h
+    # Keep the visible lower torso at the bottom edge; no blank strip is added
+    # after the last detected shirt/body pixels.
+    top = min(top, content_bottom - crop_h)
+    left = face_cx - crop_w / 2.0
+    return (
+        int(round(left)), int(round(top)),
+        int(round(left + crop_w)), int(round(top + crop_h)),
+    )
