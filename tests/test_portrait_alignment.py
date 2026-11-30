@@ -51,5 +51,26 @@ class PortraitAlignmentTests(unittest.TestCase):
         self.assertFalse(np.array_equal(after[190:], before[190:]))
 
 
+    def test_face_guided_crop_scales_for_visible_torso_and_anchors_bottom(self):
+        from portrait_alignment import face_guided_crop_box
+
+        rgba = np.zeros((420, 300, 4), dtype=np.uint8)
+        rgba[28:410, 55:250, 3] = 255
+        image = Image.fromarray(rgba, "RGBA")
+        crop = face_guided_crop_box(image, (105, 95, 90, 125), 35 / 45)
+        crop_left, crop_top, crop_right, crop_bottom = crop
+        crop_height = crop_bottom - crop_top
+
+        # The visible hair-to-torso span must fit with a small top margin.
+        self.assertLessEqual(crop_top + crop_height, 411)
+        self.assertGreaterEqual(crop_top, 0)
+        self.assertGreater(crop_height, 125 / 0.40)
+        # The crop remains a 35:45 portrait and retains the full visible body.
+        self.assertAlmostEqual(
+            (crop_right - crop_left) / crop_height, 35 / 45, places=3
+        )
+        self.assertGreaterEqual(crop_top + crop_height, 409)
+
+
 if __name__ == "__main__":
     unittest.main()
