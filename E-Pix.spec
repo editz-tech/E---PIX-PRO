@@ -4,6 +4,7 @@ datas = [
     ("models/u2net.onnx", "models"),
     ("assets/epix_logo.png.b64", "assets"),
     ("assets/epix_icon.png.b64", "assets"),
+    ("assets/secret_seal.jpg.b64", "assets"),
 ]
 binaries = []
 hiddenimports = []
