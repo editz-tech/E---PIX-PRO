@@ -899,16 +899,6 @@ class MainWindow(QMainWindow):
         self.preserve.setChecked(True)
         self.preserve.setEnabled(False)
         actions_grid.addWidget(self.preserve, 2, 1, alignment=Qt.AlignLeft)
-        self.white_bg_button = QPushButton("□  White BG")
-        self.white_bg_button.setObjectName("primary")
-        self.white_bg_button.setMinimumHeight(52)
-        self.white_bg_button.setCursor(Qt.PointingHandCursor)
-        self.white_bg_button.setToolTip(
-            "Change only the photo background to pure white. Keep the original framing, size, clothing, and subject appearance."
-        )
-        self.white_bg_button.clicked.connect(self.start_white_bg_processing)
-        actions_layout.addWidget(self.white_bg_button)
-
         clear_button = QPushButton("CLEAR DASHBOARD")
         clear_button.clicked.connect(self.clear_dashboard)
         clear_button.setMinimumHeight(52)
@@ -957,6 +947,15 @@ class MainWindow(QMainWindow):
         self.start.setMinimumHeight(52)
         self.start.clicked.connect(self.start_processing)
         progress_layout.addWidget(self.start)
+        self.white_bg_button = QPushButton("WHITE BG")
+        self.white_bg_button.setObjectName("primary")
+        self.white_bg_button.setMinimumHeight(48)
+        self.white_bg_button.setCursor(Qt.PointingHandCursor)
+        self.white_bg_button.setToolTip(
+            "Change only the photo background to pure white. Keep the original framing, size, clothing, and subject appearance."
+        )
+        self.white_bg_button.clicked.connect(self.start_white_bg_processing)
+        progress_layout.addWidget(self.white_bg_button)
         self.pause_button = QPushButton("Ⅱ  PAUSE")
         self.pause_button.setMinimumHeight(48)
         self.pause_button.setEnabled(False)
