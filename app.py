@@ -899,6 +899,17 @@ class MainWindow(QMainWindow):
         self.preserve.setChecked(True)
         self.preserve.setEnabled(False)
         actions_grid.addWidget(self.preserve, 2, 1, alignment=Qt.AlignLeft)
+        self.stop_button = QPushButton("■  STOP")
+        self.stop_button.setObjectName("danger")
+        self.stop_button.setMinimumHeight(48)
+        self.stop_button.setCursor(Qt.PointingHandCursor)
+        self.stop_button.setEnabled(False)
+        self.stop_button.setToolTip(
+            "Stop the active batch safely after the photo currently being processed is finished."
+        )
+        self.stop_button.clicked.connect(self.stop_processing)
+        actions_layout.addWidget(self.stop_button)
+
         clear_button = QPushButton("CLEAR DASHBOARD")
         clear_button.clicked.connect(self.clear_dashboard)
         clear_button.setMinimumHeight(52)
@@ -1108,12 +1119,28 @@ class MainWindow(QMainWindow):
             self.preview.setText("")
             self.log.append(f"Adjustment preview unavailable: {exc}")
 
+    def stop_processing(self):
+        """Request a safe stop after the current photo finishes."""
+        if not self.processing_active or self.thread is None or not self.thread.isRunning():
+            return
+        if self.cancel_event is not None:
+            self.cancel_event.set()
+        # Release a paused worker so it can observe the cancellation request.
+        if self.pause_event is not None:
+            self.pause_event.set()
+        self.is_paused = False
+        self.pause_button.setEnabled(False)
+        self.pause_button.setText("Ⅱ  PAUSE")
+        self.stop_button.setEnabled(False)
+        self.status.setText("STOPPING — finishing the current photo safely…")
+        self.log.append("Stop requested. The current photo will finish; remaining photos will be skipped.")
+
     def clear_dashboard(self):
-        """Remove every selected source photo from the dashboard after processing."""
+        """Clear selected photos, preview, progress, timer and activity history."""
         if self.processing_active:
             QMessageBox.information(
                 self, "Processing in progress",
-                "Wait until processing finishes, then click CLEAR DASHBOARD."
+                "Click STOP first. Once the current photo finishes and processing stops, click CLEAR DASHBOARD."
             )
             return
 
@@ -1140,6 +1167,8 @@ class MainWindow(QMainWindow):
         self.batch_label.setText("Total: 0 photos")
         self.selection_summary.setText("0 PHOTOS SELECTED")
         self.start.setEnabled(True)
+        self.white_bg_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
         self.pause_button.setEnabled(False)
         self.pause_button.setText("Ⅱ  PAUSE")
         self.is_paused = False
@@ -1261,6 +1290,7 @@ class MainWindow(QMainWindow):
             return
         self.start.setEnabled(False)
         self.white_bg_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
         self.processing_active = True
         self.pause_event = threading.Event()
         self.pause_event.set()
@@ -1324,8 +1354,10 @@ class MainWindow(QMainWindow):
             self.log.append(message)
 
     def on_done(self, ok, errors):
+        was_stopped = self.cancel_event is not None and self.cancel_event.is_set()
         self.processing_active = False
         self.white_bg_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
         self.elapsed_timer.stop()
         if self.clear_when_stopped:
             self.start.setEnabled(True)
@@ -1346,13 +1378,19 @@ class MainWindow(QMainWindow):
         self.pause_button.setEnabled(False)
         self.pause_button.setText("Ⅱ  PAUSE")
         self.is_paused = False
-        self.status.setText(f"Finished • {ok} successful • {errors} failed")
-        self.log.append(f"Finished: {ok} successful, {errors} failed.")
-        self.batch_label.setText(f"Completed: {ok} photos • Failed: {errors}")
+        if was_stopped:
+            self.status.setText(f"Stopped • {ok} completed • {errors} failed")
+            self.log.append(f"Stopped by user: {ok} completed, {errors} failed. Remaining photos were skipped.")
+            self.batch_label.setText(f"Stopped: {ok} completed • Failed: {errors}")
+        else:
+            self.status.setText(f"Finished • {ok} successful • {errors} failed")
+            self.log.append(f"Finished: {ok} successful, {errors} failed.")
+            self.batch_label.setText(f"Completed: {ok} photos • Failed: {errors}")
 
     def on_failed(self, message):
         self.processing_active = False
         self.white_bg_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
         self.elapsed_timer.stop()
         if self.clear_when_stopped:
             self.start.setEnabled(True)
