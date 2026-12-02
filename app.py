@@ -1261,6 +1261,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No photos", "Choose one or more photos first.")
             return
         self.start.setEnabled(False)
+        self.white_bg_button.setEnabled(False)
         self.processing_active = True
         self.pause_event = threading.Event()
         self.pause_event.set()
@@ -1325,6 +1326,7 @@ class MainWindow(QMainWindow):
 
     def on_done(self, ok, errors):
         self.processing_active = False
+        self.white_bg_button.setEnabled(True)
         self.elapsed_timer.stop()
         if self.clear_when_stopped:
             self.start.setEnabled(True)
@@ -1351,6 +1353,7 @@ class MainWindow(QMainWindow):
 
     def on_failed(self, message):
         self.processing_active = False
+        self.white_bg_button.setEnabled(True)
         self.elapsed_timer.stop()
         if self.clear_when_stopped:
             self.start.setEnabled(True)
