@@ -1243,9 +1243,6 @@ class MainWindow(QMainWindow):
             self.status.setText("Paused — press Resume to continue")
             self.elapsed_timer.stop()
 
-    def start_white_bg_processing(self):
-        self.start_processing(mode="white_bg")
-
     def start_processing(self, mode="passport"):
         if not self.files:
             QMessageBox.warning(self, "No photos", "Choose one or more photos first.")
