@@ -899,17 +899,6 @@ class MainWindow(QMainWindow):
         self.preserve.setChecked(True)
         self.preserve.setEnabled(False)
         actions_grid.addWidget(self.preserve, 2, 1, alignment=Qt.AlignLeft)
-        self.stop_button = QPushButton("■  STOP")
-        self.stop_button.setObjectName("danger")
-        self.stop_button.setMinimumHeight(48)
-        self.stop_button.setCursor(Qt.PointingHandCursor)
-        self.stop_button.setEnabled(False)
-        self.stop_button.setToolTip(
-            "Stop the active batch safely after the photo currently being processed is finished."
-        )
-        self.stop_button.clicked.connect(self.stop_processing)
-        actions_layout.addWidget(self.stop_button)
-
         clear_button = QPushButton("CLEAR DASHBOARD")
         clear_button.clicked.connect(self.clear_dashboard)
         clear_button.setMinimumHeight(52)
@@ -958,15 +947,6 @@ class MainWindow(QMainWindow):
         self.start.setMinimumHeight(52)
         self.start.clicked.connect(self.start_processing)
         progress_layout.addWidget(self.start)
-        self.white_bg_button = QPushButton("WHITE BG")
-        self.white_bg_button.setObjectName("primary")
-        self.white_bg_button.setMinimumHeight(48)
-        self.white_bg_button.setCursor(Qt.PointingHandCursor)
-        self.white_bg_button.setToolTip(
-            "Change only the photo background to pure white. Keep the original framing, size, clothing, and subject appearance."
-        )
-        self.white_bg_button.clicked.connect(self.start_white_bg_processing)
-        progress_layout.addWidget(self.white_bg_button)
         self.pause_button = QPushButton("Ⅱ  PAUSE")
         self.pause_button.setMinimumHeight(48)
         self.pause_button.setEnabled(False)
@@ -1119,28 +1099,12 @@ class MainWindow(QMainWindow):
             self.preview.setText("")
             self.log.append(f"Adjustment preview unavailable: {exc}")
 
-    def stop_processing(self):
-        """Request a safe stop after the current photo finishes."""
-        if not self.processing_active or self.thread is None or not self.thread.isRunning():
-            return
-        if self.cancel_event is not None:
-            self.cancel_event.set()
-        # Release a paused worker so it can observe the cancellation request.
-        if self.pause_event is not None:
-            self.pause_event.set()
-        self.is_paused = False
-        self.pause_button.setEnabled(False)
-        self.pause_button.setText("Ⅱ  PAUSE")
-        self.stop_button.setEnabled(False)
-        self.status.setText("STOPPING — finishing the current photo safely…")
-        self.log.append("Stop requested. The current photo will finish; remaining photos will be skipped.")
-
     def clear_dashboard(self):
         """Clear selected photos, preview, progress, timer and activity history."""
         if self.processing_active:
             QMessageBox.information(
                 self, "Processing in progress",
-                "Click STOP first. Once the current photo finishes and processing stops, click CLEAR DASHBOARD."
+                "Wait until processing finishes before clicking CLEAR DASHBOARD."
             )
             return
 
@@ -1167,8 +1131,6 @@ class MainWindow(QMainWindow):
         self.batch_label.setText("Total: 0 photos")
         self.selection_summary.setText("0 PHOTOS SELECTED")
         self.start.setEnabled(True)
-        self.white_bg_button.setEnabled(True)
-        self.stop_button.setEnabled(False)
         self.pause_button.setEnabled(False)
         self.pause_button.setText("Ⅱ  PAUSE")
         self.is_paused = False
@@ -1289,8 +1251,6 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No photos", "Choose one or more photos first.")
             return
         self.start.setEnabled(False)
-        self.white_bg_button.setEnabled(False)
-        self.stop_button.setEnabled(True)
         self.processing_active = True
         self.pause_event = threading.Event()
         self.pause_event.set()
@@ -1356,8 +1316,6 @@ class MainWindow(QMainWindow):
     def on_done(self, ok, errors):
         was_stopped = self.cancel_event is not None and self.cancel_event.is_set()
         self.processing_active = False
-        self.white_bg_button.setEnabled(True)
-        self.stop_button.setEnabled(False)
         self.elapsed_timer.stop()
         if self.clear_when_stopped:
             self.start.setEnabled(True)
@@ -1389,8 +1347,6 @@ class MainWindow(QMainWindow):
 
     def on_failed(self, message):
         self.processing_active = False
-        self.white_bg_button.setEnabled(True)
-        self.stop_button.setEnabled(False)
         self.elapsed_timer.stop()
         if self.clear_when_stopped:
             self.start.setEnabled(True)
